@@ -29,6 +29,10 @@ public interface HealthRecordRepository extends JpaRepository<HealthRecord, Long
 
     long countByUserId(Long userId);
 
+    long countByStatus(RecordStatus status);
+
+    List<HealthRecord> findByDoctorVerifiedLabelIsNotNullOrderByDoctorVerifiedAtDesc();
+
     @Query(value = "SELECT DISTINCT CAST(CAST(created_at AT TIME ZONE :timezone AS DATE) AS VARCHAR) " +
             "FROM health_records WHERE user_id = :userId AND status = 'COMPLETED' " +
             "ORDER BY 1 DESC", nativeQuery = true)

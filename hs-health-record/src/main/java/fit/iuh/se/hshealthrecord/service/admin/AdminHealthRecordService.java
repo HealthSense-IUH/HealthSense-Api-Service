@@ -1,6 +1,7 @@
 package fit.iuh.se.hshealthrecord.service.admin;
 
 import fit.iuh.se.hshealthrecord.dto.request.AdminCreateHealthRecordRequest;
+import fit.iuh.se.hshealthrecord.dto.response.AiClinicalAgreementResponse;
 import fit.iuh.se.hshealthrecord.dto.response.HealthRecordResponse;
 import fit.iuh.se.hshealthrecord.entity.enums.PredictionLabel;
 import fit.iuh.se.hshealthrecord.entity.enums.RecordStatus;
@@ -27,4 +28,8 @@ public interface AdminHealthRecordService {
     HealthRecordResponse getRecord(Long adminId, UserRole actorRole, Long id);
 
     Object getSystemStatistics(Instant fromDate, Instant toDate);
+
+    AiClinicalAgreementResponse getAiClinicalAgreement();
+
+    String exportActiveLearningCsv();
 }

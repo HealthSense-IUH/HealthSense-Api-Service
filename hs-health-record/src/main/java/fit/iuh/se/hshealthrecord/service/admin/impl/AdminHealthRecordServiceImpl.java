@@ -1,6 +1,7 @@
 package fit.iuh.se.hshealthrecord.service.admin.impl;
 
 import fit.iuh.se.hshealthrecord.dto.request.AdminCreateHealthRecordRequest;
+import fit.iuh.se.hshealthrecord.dto.response.AiClinicalAgreementResponse;
 import fit.iuh.se.hshealthrecord.dto.response.HealthRecordResponse;
 import fit.iuh.se.hshealthrecord.entity.HealthRecord;
 import fit.iuh.se.hshealthrecord.entity.enums.PredictionLabel;
@@ -33,7 +34,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -178,5 +182,130 @@ public class AdminHealthRecordServiceImpl implements AdminHealthRecordService {
     @Override
     public Object getSystemStatistics(Instant fromDate, Instant toDate) {
         return dailyHealthStatisticRepository.getSystemWideStats(fromDate, toDate);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public AiClinicalAgreementResponse getAiClinicalAgreement() {
+        long totalCompleted = repository.countByStatus(RecordStatus.COMPLETED);
+        List<HealthRecord> verified = repository.findByDoctorVerifiedLabelIsNotNullOrderByDoctorVerifiedAtDesc();
+
+        long agreedCount = 0;
+        long disagreedCount = 0;
+        Map<String, long[]> modelCounts = new LinkedHashMap<>();
+        Map<String, Long> confusionCounts = new LinkedHashMap<>();
+        List<HealthRecordResponse> recentDisagreements = new ArrayList<>();
+
+        for (HealthRecord rec : verified) {
+            PredictionLabel aiLabel = rec.getPredictionLabel();
+            PredictionLabel docLabel = rec.getDoctorVerifiedLabel();
+            boolean agreed = aiLabel != null && aiLabel == docLabel;
+            if (agreed) {
+                agreedCount++;
+            } else {
+                disagreedCount++;
+                if (recentDisagreements.size() < 10) {
+                    recentDisagreements.add(mapper.toListResponse(rec));
+                }
+            }
+
+            String modelVer = defaultIfBlank(rec.getModelVersion(), "unknown");
+            long[] mc = modelCounts.computeIfAbsent(modelVer, k -> new long[2]);
+            if (agreed) {
+                mc[0]++;
+            } else {
+                mc[1]++;
+            }
+
+            if (aiLabel != null && docLabel != null) {
+                String pairKey = aiLabel.name() + "->" + docLabel.name();
+                confusionCounts.merge(pairKey, 1L, Long::sum);
+            }
+        }
+
+        long totalVerified = verified.size();
+        Double overallRate = totalVerified > 0
+                ? Math.round((agreedCount * 1000.0) / totalVerified) / 10.0
+                : null;
+
+        List<AiClinicalAgreementResponse.ModelAgreementRow> byModel = modelCounts.entrySet().stream()
+                .map(entry -> {
+                    long ag = entry.getValue()[0];
+                    long dis = entry.getValue()[1];
+                    long tot = ag + dis;
+                    return AiClinicalAgreementResponse.ModelAgreementRow.builder()
+                            .modelVersion(entry.getKey())
+                            .verifiedCount(tot)
+                            .agreedCount(ag)
+                            .disagreedCount(dis)
+                            .agreementRate(tot > 0 ? Math.round((ag * 1000.0) / tot) / 10.0 : null)
+                            .build();
+                })
+                .sorted(Comparator.comparingLong(AiClinicalAgreementResponse.ModelAgreementRow::getVerifiedCount).reversed())
+                .toList();
+
+        List<AiClinicalAgreementResponse.ConfusionPairRow> confusionMatrix = confusionCounts.entrySet().stream()
+                .map(entry -> {
+                    String[] parts = entry.getKey().split("->");
+                    return AiClinicalAgreementResponse.ConfusionPairRow.builder()
+                            .aiLabel(PredictionLabel.valueOf(parts[0]))
+                            .doctorLabel(PredictionLabel.valueOf(parts[1]))
+                            .count(entry.getValue())
+                            .build();
+                })
+                .sorted(Comparator.comparingLong(AiClinicalAgreementResponse.ConfusionPairRow::getCount).reversed())
+                .toList();
+
+        return AiClinicalAgreementResponse.builder()
+                .totalCompleted(totalCompleted)
+                .totalVerified(totalVerified)
+                .agreedCount(agreedCount)
+                .disagreedCount(disagreedCount)
+                .agreementRate(overallRate)
+                .byModelVersion(byModel)
+                .confusionMatrix(confusionMatrix)
+                .recentDisagreements(recentDisagreements)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public String exportActiveLearningCsv() {
+        List<HealthRecord> verified = repository.findByDoctorVerifiedLabelIsNotNullOrderByDoctorVerifiedAtDesc();
+        StringBuilder sb = new StringBuilder();
+        sb.append("record_id,user_id,model_version,ai_label,ai_confidence,doctor_verified_label,ai_agreed,doctor_verified_by,doctor_verified_at,s3_file_key,doctor_note\n");
+        for (HealthRecord rec : verified) {
+            PredictionLabel aiLabel = rec.getPredictionLabel();
+            PredictionLabel docLabel = rec.getDoctorVerifiedLabel();
+            boolean agreed = aiLabel != null && aiLabel == docLabel;
+            sb.append(csvCell(rec.getId())).append(',')
+                    .append(csvCell(rec.getUserId())).append(',')
+                    .append(csvCell(defaultIfBlank(rec.getModelVersion(), "unknown"))).append(',')
+                    .append(csvCell(aiLabel == null ? "" : aiLabel.name())).append(',')
+                    .append(csvCell(rec.getConfidence())).append(',')
+                    .append(csvCell(docLabel == null ? "" : docLabel.name())).append(',')
+                    .append(agreed).append(',')
+                    .append(csvCell(rec.getDoctorVerifiedBy())).append(',')
+                    .append(csvCell(rec.getDoctorVerifiedAt())).append(',')
+                    .append(csvCell(rec.getS3FileKey())).append(',')
+                    .append(csvCell(rec.getDoctorVerificationNote()))
+                    .append('\n');
+        }
+        return sb.toString();
+    }
+
+    private String csvCell(Object value) {
+        if (value == null) {
+            return "";
+        }
+        String text = String.valueOf(value).replace("\r", " ").replace("\n", " ");
+        // Chống CSV formula injection khi mở bằng Excel
+        if (!text.isEmpty() && ("=+-@".indexOf(text.charAt(0)) >= 0)) {
+            text = "'" + text;
+        }
+        if (text.contains(",") || text.contains("\"")) {
+            return "\"" + text.replace("\"", "\"\"") + "\"";
+        }
+        return text;
     }
 }

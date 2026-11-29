@@ -2,6 +2,7 @@ package fit.iuh.se.hsapplication.controller.admin;
 
 import fit.iuh.se.hsapplication.dto.auth.UserAuthentication;
 import fit.iuh.se.hshealthrecord.dto.request.AdminCreateHealthRecordRequest;
+import fit.iuh.se.hshealthrecord.dto.response.AiClinicalAgreementResponse;
 import fit.iuh.se.hshealthrecord.dto.response.HealthRecordResponse;
 import fit.iuh.se.hshealthrecord.entity.enums.PredictionLabel;
 import fit.iuh.se.hshealthrecord.entity.enums.RecordStatus;
@@ -17,10 +18,14 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 
 @Validated
@@ -67,6 +72,19 @@ public class AdminHealthRecordController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant toDate
     ) {
         return new ApiResponse<>(adminHealthRecordService.getSystemStatistics(fromDate, toDate));
+    }
 
+    @GetMapping("/ai-agreement")
+    public ApiResponse<AiClinicalAgreementResponse> getAiClinicalAgreement() {
+        return new ApiResponse<>(adminHealthRecordService.getAiClinicalAgreement());
+    }
+
+    @GetMapping(value = "/ai-agreement/export-csv", produces = "text/csv;charset=UTF-8")
+    public ResponseEntity<byte[]> exportActiveLearningCsv() {
+        byte[] csvBytes = adminHealthRecordService.exportActiveLearningCsv().getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"healthsense-active-learning-dataset.csv\"")
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csvBytes);
     }
 }

@@ -29,6 +29,12 @@ public class HealthRecordResponse {
     Boolean afAlert;
     String modelVersion;
     Map<String, Object> hrvFeatures;
+    PredictionLabel doctorVerifiedLabel;
+    @JsonSerialize(using = ToStringSerializer.class)
+    Long doctorVerifiedBy;
+    Instant doctorVerifiedAt;
+    String doctorVerificationNote;
+    Boolean aiAgreed;
     Instant createdAt;
     Instant updatedAt;
 }
