@@ -2,6 +2,7 @@ package fit.iuh.se.hsapplication.scheduler;
 
 import fit.iuh.se.hsapplication.config.ShedLockConfig;
 import fit.iuh.se.hsapplication.payment.CreditPayOSRecoveryJob;
+import fit.iuh.se.hsapplication.realtime.RedisWebSocketPubSubConfig;
 import fit.iuh.se.hshealthrecord.job.HealthStatisticsEtlJob;
 import fit.iuh.se.hshealthrecord.job.StuckHealthRecordRecoveryJob;
 import fit.iuh.se.hsoperations.service.impl.NotificationProjectionRetryScheduler;
@@ -10,6 +11,7 @@ import net.javacrumbs.shedlock.provider.redis.spring.RedisLockProvider;
 import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 
@@ -56,8 +58,19 @@ class ShedLockCoverageTest {
     }
 
     @Test
-    void shedLockConfigCreatesRedisLockProviderAndEnablesAnnotation() {
+    void shedLockConfigCreatesRedisLockProviderAndEnablesAnnotation() throws NoSuchMethodException {
         assertNotNull(ShedLockConfig.class.getAnnotation(EnableSchedulerLock.class));
+
+        // User @Configuration beans must NOT guard auto-configured RedisConnectionFactory with @ConditionalOnBean,
+        // otherwise Spring evaluates them before RedisAutoConfiguration and skips creating the bean.
+        Method lockProviderMethod = ShedLockConfig.class.getDeclaredMethod(
+                "lockProvider", RedisConnectionFactory.class, String.class);
+        assertNull(lockProviderMethod.getAnnotation(ConditionalOnBean.class));
+
+        for (Method m : RedisWebSocketPubSubConfig.class.getDeclaredMethods()) {
+            assertNull(m.getAnnotation(ConditionalOnBean.class),
+                    () -> "User @Configuration bean must not use @ConditionalOnBean: " + m.getName());
+        }
 
         ShedLockConfig config = new ShedLockConfig();
         LockProvider provider = config.lockProvider(mock(RedisConnectionFactory.class), "healthsense");

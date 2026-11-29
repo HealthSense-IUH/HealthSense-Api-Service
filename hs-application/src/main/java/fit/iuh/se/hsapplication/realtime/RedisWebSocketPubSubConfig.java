@@ -1,7 +1,6 @@
 package fit.iuh.se.hsapplication.realtime;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -16,7 +15,6 @@ import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 public class RedisWebSocketPubSubConfig {
 
     @Bean
-    @ConditionalOnBean(RedisConnectionFactory.class)
     public RedisMessageListenerContainer webSocketRedisMessageListenerContainer(
             RedisConnectionFactory connectionFactory,
             RedisWebSocketSubscriber subscriber,
