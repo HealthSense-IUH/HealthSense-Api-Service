@@ -8,7 +8,6 @@ import lombok.experimental.FieldDefaults;
 import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -19,7 +18,8 @@ import java.util.Map;
 /**
  * Nửa realtime của hệ thống sự kiện: nghe cùng OperationalEventRequested như
  * OperationalEventRelay, nhưng thay vì ghi database thì ĐẨY "ping" qua
- * WebSocket để chuông thông báo trên trình duyệt nhảy tức thì (thay polling).
+ * Redis Pub/Sub → WebSocket để chuông thông báo trên trình duyệt nhảy tức thì
+ * đồng bộ trên mọi instance (thay polling).
  *
  * Chủ đích:
  * - AFTER_COMMIT (khác Relay chạy trong transaction): chỉ đẩy khi dữ liệu đã
@@ -36,7 +36,7 @@ import java.util.Map;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class NotificationRealtimePushListener {
 
-    SimpMessageSendingOperations messagingTemplate;
+    WebSocketRealtimePublisher webSocketRealtimePublisher;
 
     @NonFinal
     @Value("${app.websocket.topic-prefix}")
@@ -56,10 +56,10 @@ public class NotificationRealtimePushListener {
             try {
                 Map<String, String> ping = Map.of("type", intent.type().name());
                 if (intent.recipientId() != null) {
-                    messagingTemplate.convertAndSend(
+                    webSocketRealtimePublisher.publish(
                             queuePrefix + "/notifications/" + intent.recipientId(), ping);
                 } else if (intent.recipientRole() != null) {
-                    messagingTemplate.convertAndSend(
+                    webSocketRealtimePublisher.publish(
                             topicPrefix + "/notifications/roles/" + intent.recipientRole().name(), ping);
                 }
             } catch (RuntimeException exception) {

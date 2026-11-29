@@ -1,6 +1,7 @@
 package fit.iuh.se.hsapplication.controller.chat;
 
 import fit.iuh.se.hsapplication.dto.auth.UserAuthentication;
+import fit.iuh.se.hsapplication.realtime.WebSocketRealtimePublisher;
 import fit.iuh.se.hschat.dto.request.MarkConsultationReadRequest;
 import fit.iuh.se.hschat.dto.request.SendConsultationMessageRequest;
 import fit.iuh.se.hschat.dto.response.ConsultationMessageResponse;
@@ -18,7 +19,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -31,7 +31,7 @@ import org.springframework.web.bind.annotation.*;
 public class ConsultationMessageController {
 
     ConsultationMessageService consultationMessageService;
-    SimpMessagingTemplate messagingTemplate;
+    WebSocketRealtimePublisher webSocketRealtimePublisher;
 
     @NonFinal
     @Value("${app.websocket.topic-prefix}")
@@ -43,7 +43,7 @@ public class ConsultationMessageController {
             @PathVariable Long sessionId,
             @RequestBody @Valid SendConsultationMessageRequest request) {
         ConsultationMessageResponse response = consultationMessageService.sendMessage(currentUser.getUserId(), sessionId, request);
-        messagingTemplate.convertAndSend(
+        webSocketRealtimePublisher.publish(
                 topicPrefix + "/consultation-sessions/" + sessionId,
                 new ApiResponse<>(response)
         );

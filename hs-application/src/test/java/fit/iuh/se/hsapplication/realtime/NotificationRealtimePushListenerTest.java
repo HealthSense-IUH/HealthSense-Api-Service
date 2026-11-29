@@ -12,7 +12,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -25,13 +24,13 @@ import static org.mockito.Mockito.*;
 class NotificationRealtimePushListenerTest {
 
     @Mock
-    SimpMessageSendingOperations messagingTemplate;
+    WebSocketRealtimePublisher webSocketRealtimePublisher;
 
     NotificationRealtimePushListener listener;
 
     @BeforeEach
     void setUp() {
-        listener = new NotificationRealtimePushListener(messagingTemplate);
+        listener = new NotificationRealtimePushListener(webSocketRealtimePublisher);
         ReflectionTestUtils.setField(listener, "topicPrefix", "/topic");
         ReflectionTestUtils.setField(listener, "queuePrefix", "/queue");
     }
@@ -48,10 +47,10 @@ class NotificationRealtimePushListenerTest {
                 42L, NotificationType.PAYMENT_CONFIRMED, "title", "msg",
                 BusinessDomainType.PAYMENT, 1L, "key-1")));
 
-        verify(messagingTemplate).convertAndSend(
+        verify(webSocketRealtimePublisher).publish(
                 (String) eq("/queue/notifications/42"),
                 ArgumentMatchers.<Map<String, String>>eq(Map.of("type", "PAYMENT_CONFIRMED")));
-        verifyNoMoreInteractions(messagingTemplate);
+        verifyNoMoreInteractions(webSocketRealtimePublisher);
     }
 
     @Test
@@ -60,17 +59,17 @@ class NotificationRealtimePushListenerTest {
                 UserRole.ADMIN, NotificationType.OPERATIONAL_REVIEW_REQUIRED,
                 "title", "msg", BusinessDomainType.PAYMENT, 1L, "key-2")));
 
-        verify(messagingTemplate).convertAndSend(
+        verify(webSocketRealtimePublisher).publish(
                 (String) eq("/topic/notifications/roles/ADMIN"),
                 ArgumentMatchers.<Map<String, String>>eq(Map.of("type", "OPERATIONAL_REVIEW_REQUIRED")));
-        verifyNoMoreInteractions(messagingTemplate);
+        verifyNoMoreInteractions(webSocketRealtimePublisher);
     }
 
     @Test
     void doesNothingWhenEventHasNoNotifications() {
         listener.on(eventWith());
 
-        verifyNoInteractions(messagingTemplate);
+        verifyNoInteractions(webSocketRealtimePublisher);
     }
 
     @Test
@@ -81,15 +80,15 @@ class NotificationRealtimePushListenerTest {
                 new NotificationIntent(2L, NotificationType.CARE_ACTIVATED, "t", "m",
                         BusinessDomainType.SESSION, 9L, "key-4")));
 
-        verify(messagingTemplate).convertAndSend((String) eq("/queue/notifications/1"), ArgumentMatchers.<Map<String, String>>any());
-        verify(messagingTemplate).convertAndSend((String) eq("/queue/notifications/2"), ArgumentMatchers.<Map<String, String>>any());
+        verify(webSocketRealtimePublisher).publish((String) eq("/queue/notifications/1"), ArgumentMatchers.<Map<String, String>>any());
+        verify(webSocketRealtimePublisher).publish((String) eq("/queue/notifications/2"), ArgumentMatchers.<Map<String, String>>any());
     }
 
     @Test
     void websocketFailureIsSwallowedAndRemainingIntentsStillPushed() {
         doThrow(new IllegalStateException("broker down"))
-                .when(messagingTemplate)
-                .convertAndSend((String) eq("/queue/notifications/1"), ArgumentMatchers.<Map<String, String>>any());
+                .when(webSocketRealtimePublisher)
+                .publish((String) eq("/queue/notifications/1"), ArgumentMatchers.<Map<String, String>>any());
 
         listener.on(eventWith(
                 new NotificationIntent(1L, NotificationType.NEW_MESSAGE, "t", "m",
@@ -98,6 +97,6 @@ class NotificationRealtimePushListenerTest {
                         BusinessDomainType.SESSION, 9L, "key-6")));
 
         // Không ném lỗi ra ngoài (không phá luồng nghiệp vụ) và intent sau vẫn được đẩy
-        verify(messagingTemplate).convertAndSend((String) eq("/queue/notifications/2"), ArgumentMatchers.<Map<String, String>>any());
+        verify(webSocketRealtimePublisher).publish((String) eq("/queue/notifications/2"), ArgumentMatchers.<Map<String, String>>any());
     }
 }
