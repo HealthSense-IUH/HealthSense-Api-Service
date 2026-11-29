@@ -2,6 +2,7 @@ package fit.iuh.se.hshealthrecord.job;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,6 +23,7 @@ public class HealthStatisticsEtlJob {
      * Khởi chạy ngay lập tức 1 lần khi App start (để Backfill).
      */
     @Scheduled(cron = "0 0 * * * *")
+    @SchedulerLock(name = "healthStatisticsIncrementalEtl", lockAtLeastFor = "PT2M", lockAtMostFor = "PT30M")
     @EventListener(ApplicationReadyEvent.class)
     @Transactional
     public void runIncrementalEtl() {

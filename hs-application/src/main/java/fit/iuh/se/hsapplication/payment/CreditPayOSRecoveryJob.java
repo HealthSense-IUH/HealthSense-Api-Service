@@ -8,6 +8,7 @@ import fit.iuh.se.hsbilling.repository.CreditOrderRepository;
 import fit.iuh.se.hsbilling.repository.CreditPaymentAttemptRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,6 +29,7 @@ public class CreditPayOSRecoveryJob {
     private final TransactionTemplate transactions;
 
     @Scheduled(fixedDelayString = "${app.billing.payos.recovery-delay-ms:60000}")
+    @SchedulerLock(name = "creditPayosRecovery", lockAtLeastFor = "PT30S", lockAtMostFor = "PT5M")
     public void reconcileExpired() {
         Instant now = Instant.now();
         var candidates = attempts.findTop100ByProviderAndStatusInAndExpiresAtBeforeOrderByExpiresAtAsc(

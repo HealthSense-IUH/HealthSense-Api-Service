@@ -95,6 +95,7 @@ public class AssistantChatService {
 				.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
 				.stream()
 				.content()
+				.filter(chunk -> chunk != null && !chunk.isEmpty())
 				.doOnComplete(() -> conversations.touch(conversationId, user.userId(), message))
 				.doOnError(e -> log.warn("Assistant stream lỗi (user {}, conversation {}): {}",
 						user.userId(), conversationId, e.toString()));

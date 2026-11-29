@@ -3,6 +3,7 @@ package fit.iuh.se.hsapplication.scheduler;
 import fit.iuh.se.hschat.service.finalsummary.QueueFinalSummaryLifecycleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,6 +21,7 @@ public class QueueFinalSummaryScheduler {
     int batchSize;
 
     @Scheduled(fixedDelayString = "${app.consultation.queue-summary.scheduler-delay-ms:1000}")
+    @SchedulerLock(name = "queueFinalSummaryDeadlines", lockAtLeastFor = "PT1S", lockAtMostFor = "PT30S")
     public void processDeadlines() {
         Instant now = Instant.now();
         try {

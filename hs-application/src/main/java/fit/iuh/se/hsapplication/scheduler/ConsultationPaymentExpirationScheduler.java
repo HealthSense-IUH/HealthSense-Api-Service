@@ -5,6 +5,7 @@ import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -17,6 +18,7 @@ public class ConsultationPaymentExpirationScheduler {
     ConsultationPaymentService consultationPaymentService;
 
     @Scheduled(fixedDelayString = "${app.payment.expiration-fixed-delay-ms:60000}")
+    @SchedulerLock(name = "consultationPaymentExpiration", lockAtLeastFor = "PT30S", lockAtMostFor = "PT5M")
     public void expireOverduePayments() {
         try {
             consultationPaymentService.expireOverduePayments();

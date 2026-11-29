@@ -74,6 +74,12 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Distributed scheduler locking annotations -->
+        <dependency>
+            <groupId>net.javacrumbs.shedlock</groupId>
+            <artifactId>shedlock-spring</artifactId>
+        </dependency>
+
         <!-- AWS S3 SDK -->
         <dependency>
             <groupId>software.amazon.awssdk</groupId>

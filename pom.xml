@@ -50,12 +50,13 @@
         <java.version>21</java.version>
         <maven.compiler.release>${java.version}</maven.compiler.release>
         <spring-ai.version>2.0.1</spring-ai.version>
+        <shedlock.version>7.6.0</shedlock.version>
     </properties>
 
     <dependencies>
     </dependencies>
 
-    <!-- Spring AI (trợ lý AI trong hs-assistant): quản lý phiên bản chung cho mọi module -->
+    <!-- Spring AI & ShedLock: quản lý phiên bản chung cho mọi module -->
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -64,6 +65,16 @@
                 <version>${spring-ai.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>net.javacrumbs.shedlock</groupId>
+                <artifactId>shedlock-spring</artifactId>
+                <version>${shedlock.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>net.javacrumbs.shedlock</groupId>
+                <artifactId>shedlock-provider-redis-spring</artifactId>
+                <version>${shedlock.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -5,6 +5,7 @@ import fit.iuh.se.hshealthrecord.entity.enums.RecordStatus;
 import fit.iuh.se.hshealthrecord.repository.HealthRecordRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -28,6 +29,7 @@ public class StuckHealthRecordRecoveryJob {
     private long timeoutMinutes;
 
     @Scheduled(fixedDelayString = "${app.health.stuck-recovery.interval-ms:300000}")
+    @SchedulerLock(name = "stuckHealthRecordRecovery", lockAtLeastFor = "PT1M", lockAtMostFor = "PT10M")
     @Transactional
     public void recoverStuckProcessingRecords() {
         if (!enabled) {
