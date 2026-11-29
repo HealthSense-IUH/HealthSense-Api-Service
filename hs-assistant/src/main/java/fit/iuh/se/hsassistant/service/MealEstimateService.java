@@ -12,7 +12,9 @@ import fit.iuh.se.hsshared.advice.entity.enums.ErrorCode;
 import fit.iuh.se.hsuser.entity.enums.UserRole;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.core.io.ByteArrayResource;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.content.Media;
 import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
 import tools.jackson.databind.JsonNode;
@@ -47,7 +49,7 @@ public class MealEstimateService {
               "isFood": false,
               "rejectionReason": "1 concise polite sentence in the requested language explaining that the input is not food or a beverage and asking the user to provide a meal photo or food description"
             }
-            Otherwise, identify every food/drink item, estimate realistic portion weights in grams, and calculate calories, protein, carbohydrate, total fat, saturated fat, sugars, sodium (mg), and potassium (mg).
+            Otherwise, identify every food/drink item or raw ingredient (for bulk/uncooked ingredients like a pile of rice, grain, produce, or meat without a clear single serving, estimate a realistic standard portion such as 100g or 200g and state the portion in mealName), estimate realistic portion weights in grams, and calculate calories, protein, carbohydrate, total fat, saturated fat, sugars, sodium (mg), and potassium (mg).
             Return ONLY valid JSON (no markdown fences, no commentary outside JSON) matching this exact schema:
             {
               "isFood": true,
@@ -142,24 +144,37 @@ public class MealEstimateService {
         final String finalMime = "image/jpg".equals(normalizedMime) ? "image/jpeg" : normalizedMime;
         final String promptText = userPrompt.toString();
 
-        String rawContent;
+        ChatResponse chatResponse;
         try {
-            rawContent = chatClient.prompt()
+            chatResponse = chatClient.prompt()
                     .system(SYSTEM_PROMPT)
                     .user(u -> {
                         u.text(promptText);
                         if (hasImage) {
-                            u.media(MimeTypeUtils.parseMimeType(finalMime), new ByteArrayResource(imageBytes));
+                            u.media(Media.builder()
+                                    .mimeType(MimeTypeUtils.parseMimeType(finalMime))
+                                    .data(imageBytes)
+                                    .build());
                         }
                     })
                     .call()
-                    .content();
+                    .chatResponse();
         } catch (Exception e) {
             log.warn("Meal estimation AI call failed for user {}: {}", userId, e.toString());
             throw new AppException(ErrorCode.UNCATEGORIZED,
                     isEnglish
                             ? "Unable to analyze the meal right now. Please try again later."
                             : "Hiện chưa thể phân tích bữa ăn. Vui lòng thử lại sau.");
+        }
+
+        String rawContent = extractTextContent(chatResponse);
+        if (rawContent == null || rawContent.isBlank()) {
+            log.warn("Meal estimation AI returned empty content for user {} (results={})",
+                    userId, chatResponse == null || chatResponse.getResults() == null ? 0 : chatResponse.getResults().size());
+            throw new AppException(ErrorCode.UNCATEGORIZED,
+                    isEnglish
+                            ? "AI returned an empty nutrition estimate. Please try again."
+                            : "AI không trả về dữ liệu ước tính dinh dưỡng. Vui lòng thử lại.");
         }
 
         DietProfile dietProfile = (userId != null && role == UserRole.MEMBER)
@@ -169,10 +184,38 @@ public class MealEstimateService {
         return parseAndEnrich(rawContent, cleanDesc, dietProfile, isEnglish);
     }
 
+    private static String extractTextContent(ChatResponse response) {
+        if (response == null || response.getResults() == null || response.getResults().isEmpty()) {
+            return null;
+        }
+        List<Generation> results = response.getResults();
+        String fallback = null;
+        // Scan in reverse because Anthropic puts ThinkingBlock generations before the final TextBlock generation.
+        for (int i = results.size() - 1; i >= 0; i--) {
+            Generation gen = results.get(i);
+            if (gen == null || gen.getOutput() == null) continue;
+            String text = gen.getOutput().getText();
+            if (text == null || text.isBlank()) continue;
+            if (text.indexOf('{') >= 0 && text.indexOf('}') > text.indexOf('{')) {
+                return text;
+            }
+            if (fallback == null) {
+                fallback = text;
+            }
+        }
+        return fallback;
+    }
+
     MealEstimateResponse parseAndEnrich(String rawContent,
                                         String fallbackName,
                                         DietProfile dietProfile,
                                         boolean isEnglish) {
+        if (rawContent == null || rawContent.isBlank()) {
+            throw new AppException(ErrorCode.UNCATEGORIZED,
+                    isEnglish
+                            ? "AI returned an empty nutrition estimate. Please try again."
+                            : "AI không trả về dữ liệu ước tính dinh dưỡng. Vui lòng thử lại.");
+        }
         String json = stripCodeFences(rawContent);
         JsonNode root;
         try {
@@ -183,6 +226,13 @@ public class MealEstimateService {
                     isEnglish
                             ? "AI returned an unreadable nutrition estimate. Please try again."
                             : "Không đọc được kết quả ước tính dinh dưỡng. Vui lòng thử lại.");
+        }
+        if (root == null || !root.isObject() || root.isEmpty()) {
+            log.warn("Meal estimate JSON was empty or non-object: {}", rawContent);
+            throw new AppException(ErrorCode.UNCATEGORIZED,
+                    isEnglish
+                            ? "AI returned an incomplete nutrition estimate. Please try again."
+                            : "Kết quả ước tính dinh dưỡng chưa đầy đủ. Vui lòng thử lại.");
         }
 
         if (root.has("isFood") && !root.path("isFood").asBoolean(true)) {
@@ -221,6 +271,14 @@ public class MealEstimateService {
         double sugarsG = round1(nonNeg(root.path("sugarsG")));
         double sodiumMg = round1(preferOrSum(root.path("sodiumMg"), items.stream().mapToDouble(MealItem::sodiumMg).sum()));
         double potassiumMg = round1(preferOrSum(root.path("potassiumMg"), items.stream().mapToDouble(MealItem::potassiumMg).sum()));
+
+        if (items.isEmpty() && energyKcal <= 0 && totalGrams <= 0) {
+            log.warn("Meal estimate returned zero values with no items: {}", rawContent);
+            throw new AppException(ErrorCode.UNCATEGORIZED,
+                    isEnglish
+                            ? "Could not estimate nutrition values from this input. Please try a clearer photo or add a short description."
+                            : "Chưa nhận diện được định lượng dinh dưỡng từ nội dung này. Vui lòng thử ảnh rõ hơn hoặc nhập thêm mô tả ngắn.");
+        }
 
         String defaultTitle = fallbackName.isEmpty()
                 ? (isEnglish ? "Estimated Meal" : "Bữa ăn ước tính")
