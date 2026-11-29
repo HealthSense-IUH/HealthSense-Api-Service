@@ -8,6 +8,8 @@ import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.FieldDefaults;
 
+import java.time.Instant;
+
 @NoArgsConstructor
 @AllArgsConstructor
 @Getter
@@ -60,4 +62,17 @@ public class HealthRecord extends BaseEntity {
 
     @Column(name = "error_message", columnDefinition = "TEXT")
     String errorMessage;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "doctor_verified_label", length = 30)
+    PredictionLabel doctorVerifiedLabel;
+
+    @Column(name = "doctor_verified_by")
+    Long doctorVerifiedBy;
+
+    @Column(name = "doctor_verified_at")
+    Instant doctorVerifiedAt;
+
+    @Column(name = "doctor_verification_note", columnDefinition = "TEXT")
+    String doctorVerificationNote;
 }

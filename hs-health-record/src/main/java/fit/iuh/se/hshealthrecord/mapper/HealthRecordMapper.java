@@ -18,10 +18,21 @@ public interface HealthRecordMapper {
     TypeReference<LinkedHashMap<String, Object>> HRV_FEATURES_TYPE = new TypeReference<>() {};
 
     @Mapping(target = "hrvFeatures", source = "hrvFeaturesJson", qualifiedByName = "toHrvFeatures")
+    @Mapping(target = "aiAgreed", expression = "java(computeAiAgreed(healthRecord))")
     HealthRecordResponse toResponse(HealthRecord healthRecord);
 
     @Mapping(target = "hrvFeatures", source = "hrvFeaturesJson", qualifiedByName = "toListHrvFeatures")
+    @Mapping(target = "aiAgreed", expression = "java(computeAiAgreed(healthRecord))")
     HealthRecordResponse toListResponse(HealthRecord healthRecord);
+
+    default Boolean computeAiAgreed(HealthRecord healthRecord) {
+        if (healthRecord == null
+                || healthRecord.getDoctorVerifiedLabel() == null
+                || healthRecord.getPredictionLabel() == null) {
+            return null;
+        }
+        return healthRecord.getDoctorVerifiedLabel() == healthRecord.getPredictionLabel();
+    }
 
     @Named("toHrvFeatures")
     default Map<String, Object> toHrvFeatures(String hrvFeaturesJson) {

@@ -1,5 +1,6 @@
 package fit.iuh.se.hschat.service.activecare;
 
+import fit.iuh.se.hschat.dto.request.DoctorClinicalVerificationRequest;
 import fit.iuh.se.hschat.dto.response.DoctorConsultationDetailResponse;
 import fit.iuh.se.hschat.dto.response.DoctorConsultationSessionResponse;
 import fit.iuh.se.hschat.dto.response.DoctorScopedHealthRecordResponse;
@@ -20,4 +21,11 @@ public interface DoctorActiveCareService {
     RawHealthRecordArtifactResponse getRawArtifact(Long doctorId, Long sessionId, Long recordId);
 
     DoctorScopedHealthRecordResponse markAttentionReviewed(Long doctorId, Long sessionId, Long recordId);
+
+    DoctorScopedHealthRecordResponse verifyHealthRecordClinically(
+            Long doctorId,
+            Long sessionId,
+            Long recordId,
+            DoctorClinicalVerificationRequest request
+    );
 }

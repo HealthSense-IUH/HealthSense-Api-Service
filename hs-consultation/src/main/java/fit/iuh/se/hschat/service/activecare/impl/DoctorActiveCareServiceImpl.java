@@ -1,5 +1,6 @@
 package fit.iuh.se.hschat.service.activecare.impl;
 
+import fit.iuh.se.hschat.dto.request.DoctorClinicalVerificationRequest;
 import fit.iuh.se.hschat.dto.response.*;
 import fit.iuh.se.hschat.entity.ConsultationHealthRecordAttention;
 import fit.iuh.se.hschat.entity.ConsultationParticipant;
@@ -16,6 +17,7 @@ import fit.iuh.se.hschat.repository.ConsultationSessionRepository;
 import fit.iuh.se.hschat.service.activecare.DoctorActiveCareService;
 import fit.iuh.se.hschat.service.authorization.EpisodeHealthRecordAuthorizationService;
 import fit.iuh.se.hshealthrecord.entity.HealthRecord;
+import fit.iuh.se.hshealthrecord.entity.enums.RecordStatus;
 import fit.iuh.se.hshealthrecord.mapper.HealthRecordMapper;
 import fit.iuh.se.hshealthrecord.repository.HealthRecordRepository;
 import fit.iuh.se.hsoperations.dto.command.OperationalEventCommand;
@@ -167,6 +169,47 @@ public class DoctorActiveCareServiceImpl implements DoctorActiveCareService {
         attention.setReviewedAt(Instant.now());
         attention.setReviewedByDoctorId(doctorId);
         attentionRepository.save(attention);
+        return toScopedRecordResponse(session, record, authorization);
+    }
+
+    @Override
+    @Transactional
+    public DoctorScopedHealthRecordResponse verifyHealthRecordClinically(
+            Long doctorId,
+            Long sessionId,
+            Long recordId,
+            DoctorClinicalVerificationRequest request) {
+        if (request == null || request.getVerifiedLabel() == null) {
+            throw AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.verified-label-required");
+        }
+        ConsultationSession session = getAssignedSessionForRecordAccess(doctorId, sessionId);
+        HealthRecord record = healthRecordRepository.findByIdAndUserId(recordId, session.getMemberId())
+                .orElseThrow(() -> new AppException(ErrorCode.HEALTH_RECORD_NOT_FOUND));
+        EpisodeHealthRecordAuthorization authorization = authorizationService
+                .requireDoctorCurrentWriteAccess(doctorId, session, recordId);
+
+        if (record.getStatus() != RecordStatus.COMPLETED) {
+            throw AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.health-record-not-completed");
+        }
+
+        Instant now = Instant.now();
+        record.setDoctorVerifiedLabel(request.getVerifiedLabel());
+        record.setDoctorVerifiedBy(doctorId);
+        record.setDoctorVerifiedAt(now);
+        String trimmedNote = request.getNote() == null ? null : request.getNote().trim();
+        record.setDoctorVerificationNote(trimmedNote == null || trimmedNote.isEmpty() ? null : trimmedNote);
+        healthRecordRepository.save(record);
+
+        // Nếu bản ghi đang có cảnh báo cần xem xét trong phiên tư vấn này, tự động đánh dấu đã xem xét
+        attentionRepository.findBySessionIdAndHealthRecordId(sessionId, recordId)
+                .filter(att -> att.getStatus() == ConsultationAttentionStatus.REQUIRES_ATTENTION)
+                .ifPresent(att -> {
+                    att.setStatus(ConsultationAttentionStatus.REVIEWED);
+                    att.setReviewedAt(now);
+                    att.setReviewedByDoctorId(doctorId);
+                    attentionRepository.save(att);
+                });
+
         return toScopedRecordResponse(session, record, authorization);
     }
 

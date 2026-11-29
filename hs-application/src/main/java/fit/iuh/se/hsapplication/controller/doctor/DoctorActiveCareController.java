@@ -2,6 +2,7 @@ package fit.iuh.se.hsapplication.controller.doctor;
 
 import fit.iuh.se.hsapplication.dto.auth.UserAuthentication;
 import fit.iuh.se.hschat.dto.request.CreateFinalSummaryAddendumRequest;
+import fit.iuh.se.hschat.dto.request.DoctorClinicalVerificationRequest;
 import fit.iuh.se.hschat.dto.request.UpsertConsultationFinalSummaryRequest;
 import fit.iuh.se.hschat.dto.response.*;
 import fit.iuh.se.hschat.service.activecare.DoctorActiveCareService;
@@ -101,6 +102,17 @@ public class DoctorActiveCareController {
             @PathVariable Long recordId) {
         validateDoctor(currentUser);
         return new ApiResponse<>(doctorActiveCareService.markAttentionReviewed(currentUser.getUserId(), sessionId, recordId));
+    }
+
+    @PatchMapping("/{sessionId}/health-records/{recordId}/clinical-verification")
+    public ApiResponse<DoctorScopedHealthRecordResponse> verifyHealthRecordClinically(
+            @AuthenticationPrincipal UserAuthentication currentUser,
+            @PathVariable Long sessionId,
+            @PathVariable Long recordId,
+            @Valid @RequestBody DoctorClinicalVerificationRequest request) {
+        validateDoctor(currentUser);
+        return new ApiResponse<>(doctorActiveCareService.verifyHealthRecordClinically(
+                currentUser.getUserId(), sessionId, recordId, request));
     }
 
     @GetMapping("/{sessionId}/final-summary")
