@@ -2,7 +2,6 @@ package fit.iuh.se.hshealthrecord.service.workout.impl;
 
 import fit.iuh.se.hshealthrecord.dto.workout.*;
 import fit.iuh.se.hshealthrecord.entity.workout.*;
-import fit.iuh.se.hshealthrecord.entity.workout.enums.ExerciseCategory;
 import fit.iuh.se.hshealthrecord.repository.workout.*;
 import fit.iuh.se.hshealthrecord.service.workout.WorkoutService;
 import fit.iuh.se.hsshared.dto.response.PageResponse;
@@ -28,137 +27,9 @@ import java.util.stream.Collectors;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class WorkoutServiceImpl implements WorkoutService {
 
-    ExerciseRepository exerciseRepository;
-    UserFavoriteExerciseRepository favoriteRepository;
-    WorkoutRoutineRepository routineRepository;
     WorkoutSessionRepository sessionRepository;
     UserDailyStepRepository dailyStepRepository;
     tools.jackson.databind.ObjectMapper objectMapper;
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<ExerciseResponse> getExercises(Long userId, ExerciseCategory category, String searchQuery) {
-        List<ExerciseEntity> list = (category != null)
-                ? exerciseRepository.findAllAccessibleForUserAndCategory(userId, category)
-                : exerciseRepository.findAllAccessibleForUser(userId);
-
-        if (searchQuery != null && !searchQuery.isBlank()) {
-            String queryLower = searchQuery.toLowerCase().trim();
-            list = list.stream()
-                    // Tìm theo cả tên đang hiển thị (tiếng Anh với bài hệ thống khi xem tiếng Anh)
-                    .filter(e -> e.getName().toLowerCase().contains(queryLower) || e.getCode().toLowerCase().contains(queryLower)
-                            || WorkoutText.exerciseName(e.getCode(), Boolean.TRUE.equals(e.getIsSystem()), e.getName())
-                            .toLowerCase().contains(queryLower))
-                    .toList();
-        }
-
-        Set<String> favCodes = favoriteRepository.findByUserIdOrderByDisplayOrderAsc(userId).stream()
-                .map(UserFavoriteExercise::getExerciseCode)
-                .collect(Collectors.toSet());
-
-        return list.stream()
-                .map(e -> mapToExerciseResponse(e, favCodes.contains(e.getCode())))
-                .toList();
-    }
-
-    @Override
-    @Transactional
-    public ExerciseResponse createCustomExercise(Long userId, CreateCustomExerciseRequest request) {
-        String code = "custom_" + System.currentTimeMillis();
-        ExerciseEntity entity = ExerciseEntity.builder()
-                .userId(userId)
-                .code(code)
-                .name(request.getName().trim())
-                .category(request.getCategory())
-                .trackingType(request.getTrackingType())
-                .metRate(request.getMetRate() != null ? request.getMetRate() : 4.0)
-                .iconName(request.getIconName() != null ? request.getIconName() : "Activity")
-                .isSystem(false)
-                .description(request.getDescription())
-                .build();
-
-        ExerciseEntity saved = exerciseRepository.save(entity);
-        return mapToExerciseResponse(saved, false);
-    }
-
-    @Override
-    @Transactional
-    public void deleteCustomExercise(Long userId, Long exerciseId) {
-        ExerciseEntity exercise = exerciseRepository.findById(exerciseId)
-                .orElseThrow(() -> AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.workout-exercise-not-found"));
-
-        if (Boolean.TRUE.equals(exercise.getIsSystem()) || !userId.equals(exercise.getUserId())) {
-            throw AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.workout-system-exercise-delete");
-        }
-
-        favoriteRepository.deleteByUserIdAndExerciseCode(userId, exercise.getCode());
-        exerciseRepository.delete(exercise);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<String> getFavoriteExerciseCodes(Long userId) {
-        return favoriteRepository.findByUserIdOrderByDisplayOrderAsc(userId).stream()
-                .map(UserFavoriteExercise::getExerciseCode)
-                .toList();
-    }
-
-    @Override
-    @Transactional
-    public boolean toggleFavoriteExercise(Long userId, String exerciseCode) {
-        Optional<UserFavoriteExercise> existing = favoriteRepository.findByUserIdAndExerciseCode(userId, exerciseCode);
-
-        if (existing.isPresent()) {
-            favoriteRepository.delete(existing.get());
-            return false;
-        }
-
-        long currentCount = favoriteRepository.countByUserId(userId);
-        if (currentCount >= 3) {
-            throw AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.workout-favorite-limit", 3);
-        }
-
-        UserFavoriteExercise fav = UserFavoriteExercise.builder()
-                .userId(userId)
-                .exerciseCode(exerciseCode)
-                .displayOrder((int) currentCount + 1)
-                .build();
-        favoriteRepository.save(fav);
-        return true;
-    }
-
-    @Override
-    @Transactional
-    public WorkoutRoutineResponse createRoutine(Long userId, CreateRoutineRequest request) {
-        WorkoutRoutine routine = WorkoutRoutine.builder()
-                .userId(userId)
-                .name(request.getName().trim())
-                .hasWarmup(Boolean.TRUE.equals(request.getHasWarmup()))
-                .warmupDurationSec(request.getWarmupDurationSec())
-                .hasCooldown(Boolean.TRUE.equals(request.getHasCooldown()))
-                .cooldownDurationSec(request.getCooldownDurationSec())
-                .itemsJson(request.getItemsJson())
-                .build();
-
-        WorkoutRoutine saved = routineRepository.save(routine);
-        return mapToRoutineResponse(saved);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<WorkoutRoutineResponse> getRoutines(Long userId) {
-        return routineRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(this::mapToRoutineResponse)
-                .toList();
-    }
-
-    @Override
-    @Transactional
-    public void deleteRoutine(Long userId, Long routineId) {
-        WorkoutRoutine routine = routineRepository.findByIdAndUserId(routineId, userId)
-                .orElseThrow(() -> AppException.of(ErrorCode.INVALID_ARGUMENT, "detail.workout-routine-not-found"));
-        routineRepository.delete(routine);
-    }
 
     @Override
     @Transactional
@@ -329,36 +200,6 @@ public class WorkoutServiceImpl implements WorkoutService {
                 .targetCalories(300)
                 .cardioLoadScore(cardioLoadScore)
                 .cardioLoadStatus(cardioLoadStatus)
-                .build();
-    }
-
-    private ExerciseResponse mapToExerciseResponse(ExerciseEntity e, boolean isFav) {
-        return ExerciseResponse.builder()
-                .id(e.getId())
-                .code(e.getCode())
-                .name(WorkoutText.exerciseName(e.getCode(), Boolean.TRUE.equals(e.getIsSystem()), e.getName()))
-                .category(e.getCategory())
-                .trackingType(e.getTrackingType())
-                .metRate(e.getMetRate())
-                .iconName(e.getIconName())
-                .isSystem(e.getIsSystem())
-                .isFavorite(isFav)
-                .description(WorkoutText.exerciseDescription(e.getCode(), Boolean.TRUE.equals(e.getIsSystem()),
-                        e.getDescription()))
-                .createdAt(e.getCreatedAt())
-                .build();
-    }
-
-    private WorkoutRoutineResponse mapToRoutineResponse(WorkoutRoutine r) {
-        return WorkoutRoutineResponse.builder()
-                .id(r.getId())
-                .name(r.getName())
-                .hasWarmup(r.getHasWarmup())
-                .warmupDurationSec(r.getWarmupDurationSec())
-                .hasCooldown(r.getHasCooldown())
-                .cooldownDurationSec(r.getCooldownDurationSec())
-                .itemsJson(r.getItemsJson())
-                .createdAt(r.getCreatedAt())
                 .build();
     }
 
