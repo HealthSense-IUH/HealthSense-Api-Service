@@ -5,8 +5,6 @@ import fit.iuh.se.hsapplication.controller.admin.AdminCreditController;
 import fit.iuh.se.hsapplication.dto.auth.UserAuthentication;
 import fit.iuh.se.hsapplication.service.ratelimit.RateLimiterService;
 import fit.iuh.se.hsbilling.service.CreditAdministrationService;
-import fit.iuh.se.hschat.service.recovery.ConsultationCreditRecoveryService;
-import fit.iuh.se.hschat.service.refund.ConsultationCreditRefundService;
 import fit.iuh.se.hsuser.entity.enums.AccountStatus;
 import fit.iuh.se.hsuser.entity.enums.UserRole;
 import org.junit.jupiter.api.AfterEach;
@@ -69,16 +67,6 @@ class AdminCreditHttpTest {
         }
 
         @Bean
-        ConsultationCreditRefundService refunds() {
-            return mock(ConsultationCreditRefundService.class);
-        }
-
-        @Bean
-        ConsultationCreditRecoveryService recovery() {
-            return mock(ConsultationCreditRecoveryService.class);
-        }
-
-        @Bean
         JwtDecoder decoder() {
             return mock(JwtDecoder.class);
         }
@@ -112,7 +100,7 @@ class AdminCreditHttpTest {
         for (var role : List.of(UserRole.MEMBER, UserRole.DOCTOR))
             for (var request : requests)
                 mvc.perform(request.with(authentication(actor(role)))).andExpect(status().isForbidden());
-        verifyNoInteractions(context.getBean(CreditAdministrationService.class), context.getBean(ConsultationCreditRefundService.class));
+        verifyNoInteractions(context.getBean(CreditAdministrationService.class));
     }
 
     @Test
