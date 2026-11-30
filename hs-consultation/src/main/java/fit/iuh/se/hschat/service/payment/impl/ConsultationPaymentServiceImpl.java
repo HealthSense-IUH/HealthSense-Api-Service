@@ -138,17 +138,6 @@ public class ConsultationPaymentServiceImpl implements ConsultationPaymentServic
     }
 
     @Override
-    @Transactional(readOnly = true)
-    public List<ConsultationPaymentResponse> getPaymentAttempts(Long memberId, Long requestId) {
-        ConsultationRequest request = requestRepository.findById(requestId)
-                .orElseThrow(() -> new AppException(ErrorCode.CONSULTATION_REQUEST_NOT_FOUND));
-        validateMemberOwnsRequest(memberId, request);
-        return paymentRepository.findByRequestIdOrderByAttemptNumberAsc(requestId).stream()
-                .map(this::toResponse)
-                .toList();
-    }
-
-    @Override
     @Transactional
     public ConsultationPaymentResponse createRenewalPayment(Long memberId, Long renewalId) {
         ConsultationRenewal renewal = renewalService.requireWaitingPaymentForUpdate(memberId, renewalId);

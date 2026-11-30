@@ -197,7 +197,8 @@ public class ConsultationSession extends BaseEntity {
     @Column(name = "last_message_id", length = 100)
     String lastMessageId;
 
-    @Column(name = "last_message_preview", length = 500)
+    @Convert(converter = fit.iuh.se.hschat.security.ChatPreviewConverter.class)
+    @Column(name = "last_message_preview", columnDefinition = "text")
     String lastMessagePreview;
 
     @Column(name = "last_message_at")

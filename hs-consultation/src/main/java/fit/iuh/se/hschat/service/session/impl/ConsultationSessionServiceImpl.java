@@ -1,25 +1,17 @@
 package fit.iuh.se.hschat.service.session.impl;
 
-import fit.iuh.se.hschat.dto.request.AdminCreateConsultationSessionRequest;
 import fit.iuh.se.hschat.dto.request.CloseConsultationRequest;
 import fit.iuh.se.hschat.dto.request.ExtendConsultationRequest;
-import fit.iuh.se.hschat.dto.request.RequestSessionTerminationRequest;
 import fit.iuh.se.hschat.dto.response.ConsultationSessionResponse;
-import fit.iuh.se.hschat.entity.CareServicePackage;
-import fit.iuh.se.hschat.entity.ConsultationParticipant;
 import fit.iuh.se.hschat.entity.ConsultationSession;
-import fit.iuh.se.hschat.entity.DoctorCareProfile;
 import fit.iuh.se.hschat.entity.enums.*;
 import fit.iuh.se.hschat.mapper.ConsultationMapper;
 import fit.iuh.se.hschat.repository.*;
 import fit.iuh.se.hschat.service.ConsultationFlowGuard;
 import fit.iuh.se.hschat.service.authorization.EpisodeHealthRecordAuthorizationService;
-import fit.iuh.se.hschat.service.doctor.SupportScheduleValidator;
 import fit.iuh.se.hschat.service.finalsummary.FinalSummaryClosureService;
 import fit.iuh.se.hschat.service.renewal.ConsultationRenewalService;
-import fit.iuh.se.hschat.service.reservation.DoctorReservationService;
 import fit.iuh.se.hschat.service.session.ConsultationSessionService;
-import fit.iuh.se.hshealthrecord.repository.HealthRecordRepository;
 import fit.iuh.se.hsoperations.dto.command.NeedsActionIntent;
 import fit.iuh.se.hsoperations.dto.command.NotificationIntent;
 import fit.iuh.se.hsoperations.dto.command.OperationalEventCommand;
@@ -35,9 +27,7 @@ import fit.iuh.se.hsuser.repository.UserAccountRepository;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
-import lombok.experimental.NonFinal;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -54,109 +44,15 @@ import java.util.*;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class ConsultationSessionServiceImpl implements ConsultationSessionService {
 
-    static final List<ConsultationStatus> MEMBER_BUSY_SESSION_STATUSES = List.of(
-            ConsultationStatus.SCHEDULED,
-            ConsultationStatus.ACTIVE
-    );
-
     ConsultationSessionRepository sessionRepository;
     ConsultationParticipantRepository participantRepository;
     ConsultationMessageRepository messageRepository;
-    HealthRecordRepository healthRecordRepository;
     UserAccountRepository userAccountRepository;
-    ConsultationRequestRepository requestRepository;
-    CareServicePackageRepository packageRepository;
-    DoctorCareProfileRepository doctorCareProfileRepository;
-    SupportScheduleValidator scheduleValidator;
-    DoctorReservationService reservationService;
     EpisodeHealthRecordAuthorizationService authorizationService;
     FinalSummaryClosureService finalSummaryClosureService;
     ConsultationRenewalService renewalService;
     ConsultationMapper mapper;
     OperationalEventPublisher OperationalEventPublisher;
-
-    @NonFinal
-    @Value("${app.consultation.default-doctor-max-active-sessions:20}")
-    int defaultDoctorMaxActiveSessions;
-
-    @Override
-    @Transactional
-    public ConsultationSessionResponse createSessionByAdmin(Long actorId, UserRole actorRole, AdminCreateConsultationSessionRequest request) {
-        if (actorRole != UserRole.ADMIN && actorRole != UserRole.SUPER_ADMIN)
-            throw AppException.of(ErrorCode.ACCESS_DENIED, "detail.only-admin-exceptional-override");
-        if (request.getOverrideReason() == null || request.getOverrideReason().isBlank())
-            throw AppException.of(ErrorCode.INVALID_PARAMETER, "detail.exceptional-override-reason-required");
-        if (request.getServiceScope() == null || request.getServiceScope().isBlank())
-            throw AppException.of(ErrorCode.INVALID_PARAMETER, "detail.exceptional-override-scope-required");
-        log.info("Creating consultation session by actor {} with role {} for member {} and doctor {}",
-                actorId, actorRole, request.getMemberId(), request.getDoctorId());
-
-        validateMember(request.getMemberId());
-        DoctorCareProfile doctorProfile = validateDoctorForConsultation(request.getDoctorId());
-        validateHealthRecordOwner(request.getHealthRecordId(), request.getMemberId());
-        validateConsultationPeriod(request.getEndsAt(), request.getSupportEndsAt());
-
-        if (sessionRepository.existsByMemberIdAndStatusIn(request.getMemberId(), MEMBER_BUSY_SESSION_STATUSES))
-            throw new AppException(ErrorCode.MEMBER_ALREADY_HAS_ACTIVE_CONSULTATION);
-
-        Instant now = Instant.now();
-        if (getDoctorEffectiveLoad(request.getDoctorId(), now) >= doctorProfile.getMaxActiveConsultations())
-            throw new AppException(ErrorCode.DOCTOR_CAPACITY_EXCEEDED);
-
-        Instant startedAt = request.getStartedAt() == null ? now : request.getStartedAt();
-        Instant supportEndsAt = request.getSupportEndsAt() == null ? request.getEndsAt() : request.getSupportEndsAt();
-        ConsultationStatus status = startedAt.isAfter(now) ? ConsultationStatus.SCHEDULED : ConsultationStatus.ACTIVE;
-        CareServicePackage carePackage = findOptionalActivePackage(request.getPackageId());
-
-        ConsultationSession session = ConsultationSession.builder()
-                .memberId(request.getMemberId())
-                .doctorId(request.getDoctorId())
-                .flowType(ConsultationFlowType.LEGACY_V3)
-                .createdByAdminId(actorId)
-                .exceptionalOverride(true)
-                .overrideReason(request.getOverrideReason().trim())
-                .overrideServiceScope(request.getServiceScope().trim())
-                .sourceType(ConsultationSourceType.ADMIN_CREATED)
-                .status(status)
-                .startedAt(startedAt)
-                .activatedAt(status == ConsultationStatus.ACTIVE ? now : null)
-                .endsAt(request.getEndsAt())
-                .supportEndsAt(supportEndsAt)
-                .supportScheduleSnapshotJson(doctorProfile.getAvailabilityJson())
-                .supportTimezoneSnapshot(doctorProfile.getTimezone())
-                .packageId(carePackage == null ? null : carePackage.getId())
-                .packageVersion(carePackage == null ? null : carePackage.getVersionNumber())
-                .packagePriceSnapshot(carePackage == null ? null : carePackage.getPriceAmount())
-                .packageDurationDaysSnapshot(carePackage == null ? null : carePackage.getDurationDays())
-                .healthRecordId(request.getHealthRecordId())
-                .build();
-
-        session = sessionRepository.save(session);
-
-        participantRepository.save(ConsultationParticipant.builder()
-                .sessionId(session.getId())
-                .userId(request.getMemberId())
-                .role(ConsultationParticipantRole.MEMBER)
-                .joinedAt(now)
-                .active(true)
-                .build());
-
-        participantRepository.save(ConsultationParticipant.builder()
-                .sessionId(session.getId())
-                .userId(request.getDoctorId())
-                .role(ConsultationParticipantRole.DOCTOR)
-                .joinedAt(now)
-                .active(true)
-                .build());
-
-        if (status == ConsultationStatus.ACTIVE && request.getHealthRecordId() != null)
-            authorizationService.authorizeAdminInitialRecord(session, request.getHealthRecordId(), actorId);
-
-        auditSession(session, BusinessEventType.SESSION_OVERRIDE_CREATED, actorId, actorRole, null, status,
-                request.getOverrideReason(), null, status == ConsultationStatus.ACTIVE ? NotificationType.CARE_ACTIVATED : null);
-
-        return toSessionResponse(session);
-    }
 
     @Override
     public ConsultationSessionResponse getSessionById(Long userId, Long sessionId) {
@@ -239,42 +135,6 @@ public class ConsultationSessionServiceImpl implements ConsultationSessionServic
             finalSummaryClosureService.onSessionCompleted(session, now);
         auditSession(session, BusinessEventType.SESSION_CANCELLED, actorId, actorRole, ConsultationStatus.ACTIVE,
                 ConsultationStatus.CANCELLED, request.getCloseReason(), null, NotificationType.CARE_CANCELLED);
-        return toSessionResponse(session);
-    }
-
-    @Override
-    @Transactional
-    public ConsultationSessionResponse requestTermination(
-            Long actorId, UserRole actorRole, Long sessionId, RequestSessionTerminationRequest request) {
-        if (actorRole != UserRole.MEMBER && actorRole != UserRole.DOCTOR)
-            throw AppException.of(ErrorCode.ACCESS_DENIED, "detail.only-participants-terminate");
-        ConsultationSession session = sessionRepository.findByIdForUpdate(sessionId)
-                .orElseThrow(() -> new AppException(ErrorCode.CONSULTATION_NOT_FOUND));
-        ConsultationFlowGuard.requireLegacy(session);
-        boolean assigned = actorRole == UserRole.MEMBER
-                ? session.getMemberId().equals(actorId) : session.getDoctorId().equals(actorId);
-        if (!assigned) throw new AppException(ErrorCode.CONSULTATION_ACCESS_DENIED);
-        if (session.getStatus() != ConsultationStatus.ACTIVE)
-            throw new AppException(ErrorCode.INVALID_CONSULTATION_STATUS);
-
-        session.setTerminationReason(request.getReason());
-        session.setTerminationRequestedBy(actorId);
-        session.setTerminationRequestedByRole(actorRole);
-        session.setTerminationRequestedAt(Instant.now());
-        session.setCloseReason(request.getDetails().trim());
-        session.setOperationalReviewRequired(true);
-        session.setOperationalReviewReason(actorRole == UserRole.DOCTOR
-                ? CareOperationalReviewReason.DOCTOR_TERMINATION_REQUESTED
-                : CareOperationalReviewReason.MEMBER_TERMINATION_REQUESTED);
-        session.setOperationalReviewFlaggedAt(Instant.now());
-        session = sessionRepository.save(session);
-        auditSession(session, BusinessEventType.SESSION_TERMINATION_REQUESTED, actorId, actorRole,
-                ConsultationStatus.ACTIVE, ConsultationStatus.ACTIVE, request.getDetails(),
-                new NeedsActionIntent(NeedsActionType.TERMINATION_REVIEW, NeedsActionPriority.HIGH,
-                        "Care termination review", "An active-care participant requested termination.",
-                        BusinessDomainType.SESSION, session.getId(), UserRole.ADMIN.name(),
-                        "session:" + session.getId() + ":termination-review"),
-                NotificationType.CARE_TERMINATION_REQUESTED);
         return toSessionResponse(session);
     }
 
@@ -491,55 +351,4 @@ public class ConsultationSessionServiceImpl implements ConsultationSessionServic
         return messageRepository.countBySessionIdAndCreatedAtAfterAndSenderIdNot(sessionId, lastReadAt, userId);
     }
 
-    private void validateMember(Long memberId) {
-        UserAccount member = userAccountRepository.findById(memberId)
-                .orElseThrow(() -> new AppException(ErrorCode.MEMBER_NOT_FOUND));
-        if (member.getRole() != UserRole.MEMBER) {
-            throw new AppException(ErrorCode.MEMBER_NOT_FOUND);
-        }
-    }
-
-    private DoctorCareProfile validateDoctorForConsultation(Long doctorId) {
-        UserAccount doctor = userAccountRepository.findByIdForUpdate(doctorId)
-                .orElseThrow(() -> new AppException(ErrorCode.DOCTOR_NOT_FOUND));
-        if (doctor.getRole() != UserRole.DOCTOR)
-            throw new AppException(ErrorCode.DOCTOR_NOT_FOUND);
-        if (doctor.getStatus() != AccountStatus.ACTIVE)
-            throw new AppException(ErrorCode.DOCTOR_NOT_ELIGIBLE_FOR_CONSULTATION);
-
-        DoctorCareProfile profile = doctorCareProfileRepository.findByDoctorId(doctorId)
-                .orElseThrow(() -> new AppException(ErrorCode.DOCTOR_CARE_PROFILE_NOT_FOUND));
-        if (!Boolean.TRUE.equals(profile.getAcceptsOneOnOneCare())
-                || profile.getSpecialty() == null
-                || profile.getMaxActiveConsultations() == null
-                || profile.getMaxActiveConsultations() <= 0
-                || !scheduleValidator.isValid(profile.getAvailabilityJson(), profile.getTimezone(), true))
-            throw new AppException(ErrorCode.DOCTOR_NOT_ELIGIBLE_FOR_CONSULTATION);
-        return profile;
-    }
-
-    private CareServicePackage findOptionalActivePackage(Long packageId) {
-        if (packageId == null)
-            return null;
-        return packageRepository.findByIdAndStatus(packageId, CareServicePackageStatus.ACTIVE)
-                .orElseThrow(() -> new AppException(ErrorCode.CARE_SERVICE_PACKAGE_NOT_FOUND));
-    }
-
-    private long getDoctorEffectiveLoad(Long doctorId, Instant now) {
-        return reservationService.getEffectiveLoad(doctorId, now);
-    }
-
-    private void validateHealthRecordOwner(Long healthRecordId, Long memberId) {
-        if (healthRecordId == null)
-            return;
-
-        healthRecordRepository.findByIdAndUserId(healthRecordId, memberId)
-                .orElseThrow(() -> new AppException(ErrorCode.HEALTH_RECORD_NOT_FOUND));
-    }
-
-    private void validateConsultationPeriod(Instant endsAt, Instant supportEndsAt) {
-        if (supportEndsAt != null && supportEndsAt.isBefore(endsAt)) {
-            throw AppException.of(ErrorCode.INVALID_PARAMETER, "detail.support-end-before-session-end");
-        }
-    }
 }

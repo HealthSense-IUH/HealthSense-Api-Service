@@ -1,8 +1,6 @@
 package fit.iuh.se.hschat.service.session.impl;
 
-import fit.iuh.se.hschat.dto.request.AdminCreateConsultationSessionRequest;
 import fit.iuh.se.hschat.dto.request.CloseConsultationRequest;
-import fit.iuh.se.hschat.dto.request.RequestSessionTerminationRequest;
 import fit.iuh.se.hschat.entity.ConsultationSession;
 import fit.iuh.se.hschat.entity.DoctorCareProfile;
 import fit.iuh.se.hschat.entity.enums.*;
@@ -14,7 +12,6 @@ import fit.iuh.se.hschat.service.finalsummary.FinalSummaryClosureService;
 import fit.iuh.se.hschat.service.renewal.ConsultationRenewalService;
 import fit.iuh.se.hschat.service.reservation.DoctorReservationService;
 import fit.iuh.se.hshealthrecord.repository.HealthRecordRepository;
-import fit.iuh.se.hsshared.advice.entity.AppException;
 import fit.iuh.se.hsuser.entity.UserAccount;
 import fit.iuh.se.hsuser.entity.UserProfile;
 import fit.iuh.se.hsuser.entity.enums.AccountStatus;
@@ -77,20 +74,13 @@ class ConsultationSessionServiceImplTest {
                 sessionRepository,
                 participantRepository,
                 messageRepository,
-                healthRecordRepository,
                 userAccountRepository,
-                requestRepository,
-                packageRepository,
-                doctorCareProfileRepository,
-                scheduleValidator,
-                reservationService,
                 authorizationService,
                 finalSummaryClosureService,
                 renewalService,
                 mapper,
                 OperationalEventPublisher
         );
-        ReflectionTestUtils.setField(service, "defaultDoctorMaxActiveSessions", 5);
     }
 
     @Test
@@ -208,80 +198,6 @@ class ConsultationSessionServiceImplTest {
     }
 
     @Test
-    void createSessionByAdminRejectsWhenMemberAlreadyHasScheduledSession() {
-        when(userAccountRepository.findById(1L)).thenReturn(Optional.of(user(1L, UserRole.MEMBER)));
-        when(userAccountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(user(2L, UserRole.DOCTOR)));
-        when(doctorCareProfileRepository.findByDoctorId(2L)).thenReturn(Optional.of(doctorProfile()));
-        when(scheduleValidator.isValid(anyString(), anyString(), eq(true))).thenReturn(true);
-        when(sessionRepository.existsByMemberIdAndStatusIn(eq(1L), anyCollection())).thenReturn(true);
-
-        AdminCreateConsultationSessionRequest request = new AdminCreateConsultationSessionRequest();
-        request.setMemberId(1L);
-        request.setDoctorId(2L);
-        request.setEndsAt(Instant.now().plusSeconds(3600));
-        request.setOverrideReason("Administrative recovery");
-        request.setServiceScope("One-on-one administrative care");
-
-        assertThrows(AppException.class, () -> service.createSessionByAdmin(9L, UserRole.ADMIN, request));
-        verify(sessionRepository, never()).save(any());
-        verify(participantRepository, never()).save(any());
-    }
-
-    @Test
-    void createSessionByAdminSnapshotsDoctorSupportSchedule() {
-        DoctorCareProfile profile = doctorProfile();
-        when(userAccountRepository.findById(1L)).thenReturn(Optional.of(user(1L, UserRole.MEMBER)));
-        when(userAccountRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(user(2L, UserRole.DOCTOR)));
-        when(doctorCareProfileRepository.findByDoctorId(2L)).thenReturn(Optional.of(profile));
-        when(scheduleValidator.isValid(anyString(), anyString(), eq(true))).thenReturn(true);
-        when(sessionRepository.existsByMemberIdAndStatusIn(eq(1L), anyCollection())).thenReturn(false);
-        when(reservationService.getEffectiveLoad(eq(2L), any(Instant.class))).thenReturn(0L);
-        when(sessionRepository.save(any(ConsultationSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        AdminCreateConsultationSessionRequest request = new AdminCreateConsultationSessionRequest();
-        request.setMemberId(1L);
-        request.setDoctorId(2L);
-        request.setStartedAt(Instant.now().minusSeconds(60));
-        request.setEndsAt(Instant.now().plusSeconds(3600));
-        request.setOverrideReason("Compensating care approved by Admin");
-        request.setServiceScope("One-on-one remote care recovery");
-
-        service.createSessionByAdmin(9L, UserRole.ADMIN, request);
-
-        ArgumentCaptor<ConsultationSession> captor = ArgumentCaptor.forClass(ConsultationSession.class);
-        verify(sessionRepository).save(captor.capture());
-        ConsultationSession saved = captor.getValue();
-        assertEquals(profile.getAvailabilityJson(), saved.getSupportScheduleSnapshotJson());
-        assertEquals(profile.getTimezone(), saved.getSupportTimezoneSnapshot());
-        assertTrue(saved.getExceptionalOverride());
-        assertEquals("Compensating care approved by Admin", saved.getOverrideReason());
-        verify(OperationalEventPublisher).record(argThat(command ->
-                command.eventType() == fit.iuh.se.hsoperations.entity.enums.BusinessEventType.SESSION_OVERRIDE_CREATED
-                        && Long.valueOf(9L).equals(command.actorUserId())
-                        && "ADMIN".equals(command.actorRole())
-                        && "Compensating care approved by Admin".equals(command.reason())));
-    }
-
-    @Test
-    void nonPrivilegedRoleCannotUseExceptionalOverride() {
-        AdminCreateConsultationSessionRequest request = new AdminCreateConsultationSessionRequest();
-        request.setOverrideReason("Attempted bypass");
-
-        assertThrows(AppException.class,
-                () -> service.createSessionByAdmin(9L, UserRole.DOCTOR, request));
-        verify(sessionRepository, never()).save(any());
-    }
-
-    @Test
-    void adminOverrideRequiresExplicitReason() {
-        AdminCreateConsultationSessionRequest request = new AdminCreateConsultationSessionRequest();
-
-        assertThrows(AppException.class,
-                () -> service.createSessionByAdmin(9L, UserRole.DOCTOR, request));
-        verify(sessionRepository, never()).save(any());
-    }
-
-    @Test
     void endingSoonSessionsEmitStableMemberAndDoctorNotificationIntents() {
         ConsultationSession ending = ConsultationSession.builder().id(1L).memberId(10L).doctorId(20L)
                 .status(ConsultationStatus.ACTIVE).endsAt(Instant.now().plusSeconds(3600)).build();
@@ -301,16 +217,6 @@ class ConsultationSessionServiceImplTest {
                         && command.notifications().size() == 2
                         && command.notifications().stream().allMatch(notification ->
                         notification.type() == fit.iuh.se.hsoperations.entity.enums.NotificationType.CARE_ENDING)));
-    }
-
-    @Test
-    void adminOverrideRequiresExplicitServiceScope() {
-        AdminCreateConsultationSessionRequest request = new AdminCreateConsultationSessionRequest();
-        request.setOverrideReason("Recovery");
-
-        assertThrows(AppException.class,
-                () -> service.createSessionByAdmin(9L, UserRole.ADMIN, request));
-        verify(sessionRepository, never()).save(any());
     }
 
     @Test
@@ -334,26 +240,6 @@ class ConsultationSessionServiceImplTest {
         verify(finalSummaryClosureService).onSessionCompleted(eq(session), any());
         verify(renewalService).cancelUnresolvedForClosedSession(eq(1L), anyString(), any());
         verify(participantRepository, never()).delete(any());
-    }
-
-    @Test
-    void doctorTerminationRequestFlagsReviewButDoesNotCloseOrDecideRefund() {
-        ConsultationSession session = ConsultationSession.builder().id(1L).memberId(1L).doctorId(2L)
-                .status(ConsultationStatus.ACTIVE).activatedAt(Instant.now()).endsAt(Instant.now().plusSeconds(3600)).build();
-        when(sessionRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(session));
-        when(sessionRepository.save(session)).thenReturn(session);
-        when(mapper.toSessionResponse(session)).thenReturn(fit.iuh.se.hschat.dto.response.ConsultationSessionResponse.builder().build());
-        RequestSessionTerminationRequest request = new RequestSessionTerminationRequest();
-        request.setReason(CareTerminationReason.DOCTOR_UNAVAILABLE);
-        request.setDetails("Cannot safely continue care");
-
-        service.requestTermination(2L, UserRole.DOCTOR, 1L, request);
-
-        assertEquals(ConsultationStatus.ACTIVE, session.getStatus());
-        assertTrue(session.getOperationalReviewRequired());
-        assertEquals(CareOperationalReviewReason.DOCTOR_TERMINATION_REQUESTED,
-                session.getOperationalReviewReason());
-        assertNull(session.getTerminationDecidedBy());
     }
 
     @Test
