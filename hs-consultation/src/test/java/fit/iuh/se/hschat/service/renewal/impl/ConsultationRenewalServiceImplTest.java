@@ -1,6 +1,5 @@
 package fit.iuh.se.hschat.service.renewal.impl;
 
-import fit.iuh.se.hschat.dto.request.DecideConsultationRenewalRequest;
 import fit.iuh.se.hschat.dto.request.RequestConsultationRenewalRequest;
 import fit.iuh.se.hschat.entity.*;
 import fit.iuh.se.hschat.entity.enums.*;
@@ -91,54 +90,6 @@ class ConsultationRenewalServiceImplTest {
     }
 
     @Test
-    void approvalKeepsEpisodeAndSnapshotsCurrentActiveVersionAndPrice() {
-        ConsultationSession session = session(ConsultationStatus.ACTIVE);
-        ConsultationRenewal renewal = requestedRenewal();
-        CareServicePackage current = currentPackage();
-        DoctorCareProfile profile = eligibleProfile(2);
-        CareServiceAgreement agreement = renewalAgreement();
-        when(renewalRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(renewal));
-        when(sessionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(session));
-        when(packageRepository.findByFamilyIdAndStatus(50L, CareServicePackageStatus.ACTIVE))
-                .thenReturn(Optional.of(current));
-        stubCapacity(profile, 0, 0, 0);
-        when(agreementService.createForRenewal(renewal, current, profile)).thenReturn(agreement);
-
-        var response = service.decide(9L, UserRole.ADMIN, 20L,
-                new DecideConsultationRenewalRequest(true, null));
-
-        assertEquals(ConsultationRenewalStatus.PENDING_ACCEPTANCE, response.getStatus());
-        assertEquals(10L, response.getSessionId());
-        assertEquals(1L, response.getMemberId());
-        assertEquals(2L, response.getDoctorId());
-        assertEquals(101L, response.getPackageId());
-        assertEquals(2, response.getPackageVersion());
-        assertEquals(new BigDecimal("150000"), response.getPriceAmount());
-        assertEquals(session.getEndsAt(), response.getPreviousEndsAt());
-        assertEquals(session.getEndsAt().plus(30, ChronoUnit.DAYS), response.getProposedNewEndsAt());
-        verify(sessionRepository).countByDoctorIdAndIdNotAndStatusInAndStartedAtLessThanAndEndsAtGreaterThan(
-                eq(2L), eq(10L), anyCollection(), any(), any());
-    }
-
-    @Test
-    void approvalRejectsUnavailableOrFullDoctorWithoutChangingSession() {
-        ConsultationSession session = session(ConsultationStatus.ACTIVE);
-        Instant originalEnd = session.getEndsAt();
-        ConsultationRenewal renewal = requestedRenewal();
-        when(renewalRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(renewal));
-        when(sessionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(session));
-        when(packageRepository.findByFamilyIdAndStatus(50L, CareServicePackageStatus.ACTIVE))
-                .thenReturn(Optional.of(currentPackage()));
-        stubCapacity(eligibleProfile(1), 1, 0, 0);
-
-        var response = service.decide(9L, UserRole.ADMIN, 20L,
-                new DecideConsultationRenewalRequest(true, null));
-        assertEquals(ConsultationRenewalStatus.REJECTED, response.getStatus());
-        assertEquals(originalEnd, session.getEndsAt());
-        verify(agreementService, never()).createForRenewal(any(), any(), any());
-    }
-
-    @Test
     void memberCancellationReleasesUnresolvedRenewalWithoutChangingSession() {
         ConsultationSession session = session(ConsultationStatus.ACTIVE);
         ConsultationRenewal renewal = waitingPaymentRenewal(session);
@@ -150,23 +101,6 @@ class ConsultationRenewalServiceImplTest {
         assertEquals(ConsultationRenewalStatus.CANCELLED, response.getStatus());
         assertEquals(originalEnd, session.getEndsAt());
         verify(agreementService).invalidateRenewal(20L, "Renewal cancelled by Member");
-    }
-
-    @Test
-    void currentSessionDoesNotDoubleCountAgainstDoctorCapacity() {
-        ConsultationSession session = session(ConsultationStatus.ACTIVE);
-        ConsultationRenewal renewal = requestedRenewal();
-        CareServicePackage current = currentPackage();
-        DoctorCareProfile profile = eligibleProfile(1);
-        when(renewalRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(renewal));
-        when(sessionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(session));
-        when(packageRepository.findByFamilyIdAndStatus(50L, CareServicePackageStatus.ACTIVE))
-                .thenReturn(Optional.of(current));
-        stubCapacity(profile, 0, 0, 0);
-        when(agreementService.createForRenewal(any(), any(), any())).thenReturn(renewalAgreement());
-
-        assertDoesNotThrow(() -> service.decide(9L, UserRole.ADMIN, 20L,
-                new DecideConsultationRenewalRequest(true, null)));
     }
 
     @Test

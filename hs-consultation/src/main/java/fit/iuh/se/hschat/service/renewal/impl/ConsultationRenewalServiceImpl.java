@@ -1,6 +1,5 @@
 package fit.iuh.se.hschat.service.renewal.impl;
 
-import fit.iuh.se.hschat.dto.request.DecideConsultationRenewalRequest;
 import fit.iuh.se.hschat.dto.request.RequestConsultationRenewalRequest;
 import fit.iuh.se.hschat.dto.response.ConsultationRenewalResponse;
 import fit.iuh.se.hschat.dto.response.SessionExtensionResponse;
@@ -102,102 +101,6 @@ public class ConsultationRenewalServiceImpl implements ConsultationRenewalServic
                 .build());
         auditRenewal(renewal, BusinessEventType.RENEWAL_REQUESTED, memberId, UserRole.MEMBER,
                 null, ConsultationRenewalStatus.REQUESTED, null);
-        return toResponse(renewal);
-    }
-
-    @Override
-    @Transactional
-    public ConsultationRenewalResponse beginReview(Long actorId, UserRole role, Long renewalId) {
-        requireOperationsAdmin(role);
-        ConsultationRenewal renewal = renewalRepository.findByIdForUpdate(renewalId)
-                .orElseThrow(() -> AppException.of(ErrorCode.ENTITY_NOT_FOUND, "detail.renewal-not-found"));
-        if (renewal.getStatus() != ConsultationRenewalStatus.REQUESTED)
-            throw new AppException(ErrorCode.INVALID_CONSULTATION_STATUS);
-        ConsultationSession session = sessionRepository.findByIdForUpdate(renewal.getSessionId())
-                .orElseThrow(() -> new AppException(ErrorCode.CONSULTATION_NOT_FOUND));
-        requireStillSameActiveEpisode(renewal, session);
-        renewal.setStatus(ConsultationRenewalStatus.UNDER_REVIEW);
-        renewal.setReviewedBy(actorId);
-        renewal.setReviewStartedAt(Instant.now());
-        renewal = renewalRepository.save(renewal);
-        auditRenewal(renewal, BusinessEventType.RENEWAL_REVIEWED, actorId, role,
-                ConsultationRenewalStatus.REQUESTED, ConsultationRenewalStatus.UNDER_REVIEW, null);
-        return toResponse(renewal);
-    }
-
-    @Override
-    @Transactional
-    public ConsultationRenewalResponse decide(
-            Long actorId, UserRole role, Long renewalId, DecideConsultationRenewalRequest request) {
-        requireOperationsAdmin(role);
-        ConsultationRenewal renewal = renewalRepository.findByIdForUpdate(renewalId)
-                .orElseThrow(() -> AppException.of(ErrorCode.ENTITY_NOT_FOUND, "detail.renewal-not-found"));
-        if (renewal.getStatus() != ConsultationRenewalStatus.UNDER_REVIEW)
-            throw new AppException(ErrorCode.INVALID_CONSULTATION_STATUS);
-        if (!Boolean.TRUE.equals(request.getApproved())) {
-            if (request.getRejectionReason() == null || request.getRejectionReason().isBlank())
-                throw AppException.of(ErrorCode.INVALID_PARAMETER, "detail.rejection-reason-required");
-            renewal.setStatus(ConsultationRenewalStatus.REJECTED);
-            renewal.setReviewedBy(actorId);
-            renewal.setReviewedAt(Instant.now());
-            renewal.setRejectionReason(request.getRejectionReason().trim());
-            renewal = renewalRepository.save(renewal);
-            auditRenewal(renewal, BusinessEventType.RENEWAL_REVIEWED, actorId, role,
-                    ConsultationRenewalStatus.UNDER_REVIEW, ConsultationRenewalStatus.REJECTED, renewal.getRejectionReason());
-            return toResponse(renewal);
-        }
-
-        ConsultationSession session = sessionRepository.findByIdForUpdate(renewal.getSessionId())
-                .orElseThrow(() -> new AppException(ErrorCode.CONSULTATION_NOT_FOUND));
-        requireStillSameActiveEpisode(renewal, session);
-        CareServicePackage carePackage;
-        DoctorCareProfile profile;
-        try {
-            carePackage = packageRepository
-                    .findByFamilyIdAndStatus(renewal.getPackageFamilyId(), CareServicePackageStatus.ACTIVE)
-                    .filter(item -> Boolean.TRUE.equals(item.getRenewable()))
-                    .orElseThrow(() -> AppException.of(ErrorCode.CARE_SERVICE_PACKAGE_NOT_FOUND, "detail.no-renewable-package-version"));
-            profile = validateFutureCapacity(renewal, session, carePackage, Instant.now());
-        } catch (AppException exception) {
-            renewal.setStatus(ConsultationRenewalStatus.REJECTED);
-            renewal.setReviewedBy(actorId);
-            renewal.setReviewedAt(Instant.now());
-            renewal.setRejectionReason("Doctor is not eligible, available, or within capacity for the extension window");
-            renewal = renewalRepository.save(renewal);
-            auditRenewal(renewal, BusinessEventType.RENEWAL_REVIEWED, actorId, role,
-                    ConsultationRenewalStatus.UNDER_REVIEW, ConsultationRenewalStatus.REJECTED, renewal.getRejectionReason());
-            return toResponse(renewal);
-        }
-
-        Instant now = Instant.now();
-        Instant previousEndsAt = session.getEndsAt();
-        Instant proposedNewEndsAt = previousEndsAt.plus(carePackage.getDurationDays(), ChronoUnit.DAYS);
-        Instant deadline = now.plus(paymentWindowMinutes, ChronoUnit.MINUTES);
-        if (deadline.isAfter(previousEndsAt)) deadline = previousEndsAt;
-        if (!deadline.isAfter(now))
-            throw AppException.of(ErrorCode.INVALID_CONSULTATION_STATUS, "detail.session-ends-too-soon-for-renewal");
-
-        renewal.setStatus(ConsultationRenewalStatus.APPROVED);
-        renewal.setReviewedBy(actorId);
-        renewal.setReviewedAt(now);
-        renewal.setPackageId(carePackage.getId());
-        renewal.setPackageVersion(carePackage.getVersionNumber());
-        renewal.setDurationDays(carePackage.getDurationDays());
-        renewal.setPriceAmount(carePackage.getPriceAmount());
-        renewal.setCurrency(carePackage.getCurrency());
-        renewal.setSupportScheduleSnapshotJson(profile.getAvailabilityJson());
-        renewal.setSupportTimezoneSnapshot(profile.getTimezone());
-        renewal.setPreviousEndsAt(previousEndsAt);
-        renewal.setProposedNewEndsAt(proposedNewEndsAt);
-        renewal.setPaymentDeadline(deadline);
-        renewalRepository.saveAndFlush(renewal);
-
-        CareServiceAgreement agreement = agreementService.createForRenewal(renewal, carePackage, profile);
-        renewal.setAgreementId(agreement.getId());
-        renewal.setStatus(ConsultationRenewalStatus.PENDING_ACCEPTANCE);
-        renewal = renewalRepository.save(renewal);
-        auditRenewal(renewal, BusinessEventType.RENEWAL_REVIEWED, actorId, role,
-                ConsultationRenewalStatus.UNDER_REVIEW, ConsultationRenewalStatus.PENDING_ACCEPTANCE, null);
         return toResponse(renewal);
     }
 
@@ -519,11 +422,6 @@ public class ConsultationRenewalServiceImpl implements ConsultationRenewalServic
                 || !Objects.equals(session.getMemberId(), renewal.getMemberId())
                 || !Objects.equals(session.getDoctorId(), renewal.getDoctorId()))
             throw AppException.of(ErrorCode.INVALID_CONSULTATION_STATUS, "detail.renewal-same-participants");
-    }
-
-    private void requireOperationsAdmin(UserRole role) {
-        if (role != UserRole.ADMIN && role != UserRole.SUPER_ADMIN)
-            throw new AppException(ErrorCode.ACCESS_DENIED);
     }
 
     private ConsultationRenewalResponse toResponse(ConsultationRenewal renewal) {

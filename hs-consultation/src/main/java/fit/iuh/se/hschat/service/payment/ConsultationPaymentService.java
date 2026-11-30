@@ -12,8 +12,6 @@ public interface ConsultationPaymentService {
 
     ConsultationPaymentResponse getPayment(Long memberId, Long requestId);
 
-    List<ConsultationPaymentResponse> getPaymentAttempts(Long memberId, Long requestId);
-
     ConsultationPaymentResponse createRenewalPayment(Long memberId, Long renewalId);
 
     List<ConsultationPaymentResponse> getRenewalPaymentAttempts(Long memberId, Long renewalId);

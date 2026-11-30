@@ -2,7 +2,6 @@ package fit.iuh.se.hsapplication.controller.health;
 
 import fit.iuh.se.hsapplication.dto.auth.UserAuthentication;
 import fit.iuh.se.hshealthrecord.dto.workout.*;
-import fit.iuh.se.hshealthrecord.entity.workout.enums.ExerciseCategory;
 import fit.iuh.se.hshealthrecord.service.workout.WorkoutService;
 import fit.iuh.se.hsshared.dto.response.ApiResponse;
 import fit.iuh.se.hsshared.dto.response.PageResponse;
@@ -18,7 +17,6 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
-import java.util.List;
 
 @Validated
 @RestController
@@ -28,63 +26,6 @@ import java.util.List;
 public class WorkoutController {
 
     WorkoutService workoutService;
-
-    @GetMapping("/exercises")
-    public ApiResponse<List<ExerciseResponse>> getExercises(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @RequestParam(value = "category", required = false) ExerciseCategory category,
-            @RequestParam(value = "query", required = false) String query) {
-        return new ApiResponse<>(workoutService.getExercises(currentUser.getUserId(), category, query));
-    }
-
-    @PostMapping("/exercises")
-    public ApiResponse<ExerciseResponse> createCustomExercise(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @Valid @RequestBody CreateCustomExerciseRequest request) {
-        return new ApiResponse<>(workoutService.createCustomExercise(currentUser.getUserId(), request));
-    }
-
-    @DeleteMapping("/exercises/{id}")
-    public ApiResponse<Void> deleteCustomExercise(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @PathVariable Long id) {
-        workoutService.deleteCustomExercise(currentUser.getUserId(), id);
-        return new ApiResponse<>();
-    }
-
-    @GetMapping("/favorites")
-    public ApiResponse<List<String>> getFavorites(
-            @AuthenticationPrincipal UserAuthentication currentUser) {
-        return new ApiResponse<>(workoutService.getFavoriteExerciseCodes(currentUser.getUserId()));
-    }
-
-    @PutMapping("/favorites/{exerciseCode}")
-    public ApiResponse<Boolean> toggleFavorite(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @PathVariable String exerciseCode) {
-        return new ApiResponse<>(workoutService.toggleFavoriteExercise(currentUser.getUserId(), exerciseCode));
-    }
-
-    @GetMapping("/routines")
-    public ApiResponse<List<WorkoutRoutineResponse>> getRoutines(
-            @AuthenticationPrincipal UserAuthentication currentUser) {
-        return new ApiResponse<>(workoutService.getRoutines(currentUser.getUserId()));
-    }
-
-    @PostMapping("/routines")
-    public ApiResponse<WorkoutRoutineResponse> createRoutine(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @Valid @RequestBody CreateRoutineRequest request) {
-        return new ApiResponse<>(workoutService.createRoutine(currentUser.getUserId(), request));
-    }
-
-    @DeleteMapping("/routines/{id}")
-    public ApiResponse<Void> deleteRoutine(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @PathVariable Long id) {
-        workoutService.deleteRoutine(currentUser.getUserId(), id);
-        return new ApiResponse<>();
-    }
 
     @PostMapping("/sessions")
     public ApiResponse<WorkoutSessionResponse> saveSession(
@@ -102,22 +43,6 @@ public class WorkoutController {
             @RequestParam(defaultValue = "20") int size) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("startedAt").descending());
         return new ApiResponse<>(workoutService.getWorkoutSessions(currentUser.getUserId(), from, to, pageable));
-    }
-
-    @GetMapping("/stats/weekly")
-    public ApiResponse<WeeklyWorkoutStatsResponse> getWeeklyStats(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @RequestParam(value = "referenceDate", required = false) String referenceDate,
-            @RequestParam(value = "timezone", required = false) String timezone) {
-        return new ApiResponse<>(workoutService.getWeeklyStats(currentUser.getUserId(), referenceDate, timezone));
-    }
-
-    @GetMapping("/stats/daily")
-    public ApiResponse<DailyActivityResponse> getDailyActivity(
-            @AuthenticationPrincipal UserAuthentication currentUser,
-            @RequestParam(value = "date", required = false) String date,
-            @RequestParam(value = "timezone", required = false) String timezone) {
-        return new ApiResponse<>(workoutService.getDailyActivity(currentUser.getUserId(), date, timezone));
     }
 
     @PostMapping("/steps/sync")
