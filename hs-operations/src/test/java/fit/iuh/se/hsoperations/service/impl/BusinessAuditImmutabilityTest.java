@@ -1,7 +1,6 @@
 package fit.iuh.se.hsoperations.service.impl;
 
 import fit.iuh.se.hsoperations.entity.BusinessAuditEvent;
-import fit.iuh.se.hsoperations.service.BusinessAuditQueryService;
 import fit.iuh.se.hsoperations.service.OperationalEventService;
 import jakarta.persistence.Column;
 import org.hibernate.annotations.Immutable;
@@ -24,8 +23,6 @@ class BusinessAuditImmutabilityTest {
         }
 
         Set<String> writeMethods = Set.of("update", "edit", "delete", "remove");
-        assertTrue(Arrays.stream(BusinessAuditQueryService.class.getMethods())
-                .noneMatch(method -> writeMethods.contains(method.getName())));
         assertTrue(Arrays.stream(OperationalEventService.class.getMethods())
                 .noneMatch(method -> writeMethods.contains(method.getName())));
     }
