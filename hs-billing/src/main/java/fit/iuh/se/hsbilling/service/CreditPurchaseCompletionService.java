@@ -39,6 +39,23 @@ import java.util.Objects;
 @RequiredArgsConstructor
 @Slf4j
 public class CreditPurchaseCompletionService {
+    /** Job đối soát thấy PayOS báo PAID nhưng không tự chốt được (thiếu mã giao dịch, số tiền lệch...). */
+    public static final String PAID_NEEDS_MANUAL_REVIEW = "PayOS reports PAID but the payment could not be settled automatically";
+
+    /**
+     * Đơn bị job đối soát chuyển sang REQUIRES_REVIEW chỉ vì PayOS báo đã trả mà job chưa tự chốt được.
+     * Webhook đã ký đến sau vẫn chốt được đơn đó (completePurchase vẫn đối chiếu số tiền, tiền tệ, mã link),
+     * để khách đã trả tiền không bị kẹt. Các lý do review khác (lệch snapshot, trả sau khi đơn đóng) và
+     * đơn do job bản cũ treo lại (lý do cũ, admin có thể đã bù tay) không thuộc diện này.
+     */
+    public static boolean isPaidAwaitingEvidence(CreditOrderStatus orderStatus, CreditPaymentProvider provider,
+                                                 CreditPaymentStatus attemptStatus, String lastError) {
+        return orderStatus == CreditOrderStatus.REQUIRES_REVIEW
+                && provider == CreditPaymentProvider.PAYOS
+                && attemptStatus == CreditPaymentStatus.REQUIRES_REVIEW
+                && PAID_NEEDS_MANUAL_REVIEW.equals(lastError);
+    }
+
     private final CreditOrderRepository orders;
     private final CreditPaymentAttemptRepository attempts;
     private final ConsultationCreditService credits;
@@ -71,11 +88,14 @@ public class CreditPurchaseCompletionService {
                 throw new AppException(ErrorCode.INVALID_CREDIT_PAYMENT);
             return credits.getWallet(order.getMemberId());
         }
+        boolean awaitingEvidence = isPaidAwaitingEvidence(order.getStatus(), attempt.getProvider(),
+                attempt.getStatus(), attempt.getLastError());
         boolean payableAttempt = attempt.getStatus() == CreditPaymentStatus.PENDING
                 || (attempt.getProvider() == CreditPaymentProvider.PAYOS
                 && attempt.getStatus() == CreditPaymentStatus.CREATING);
-        if (order.getStatus() != CreditOrderStatus.PENDING_PAYMENT || !payableAttempt)
+        if (!awaitingEvidence && (order.getStatus() != CreditOrderStatus.PENDING_PAYMENT || !payableAttempt))
             throw new AppException(ErrorCode.INVALID_CREDIT_PAYMENT);
+        CreditOrderStatus previousStatus = order.getStatus();
 
         // All state below joins the caller's transaction. No HTTP provider call is made while holding locks.
         var wallet = credits.credit(order.getMemberId(), order.getCreditQuantity(),
@@ -84,7 +104,10 @@ public class CreditPurchaseCompletionService {
         order.setStatus(CreditOrderStatus.PAID);
         order.setPaidAt(now);
         attempt.setStatus(CreditPaymentStatus.PAID);
-        if (attempt.getPaymentLinkId() == null) attempt.setPaymentLinkId(evidence.paymentLinkId());
+        attempt.setLastError(null);
+        // MOCK không có link thanh toán: ràng buộc ck_credit_attempt_provider_state bắt payment_link_id phải NULL.
+        if (attempt.getProvider() == CreditPaymentProvider.PAYOS && attempt.getPaymentLinkId() == null)
+            attempt.setPaymentLinkId(evidence.paymentLinkId());
         attempt.setPaidAt(now);
         attempt.setProviderReference(evidence.reference());
         attempt.setVerifiedAmountVnd(evidence.amountVnd());
@@ -95,7 +118,7 @@ public class CreditPurchaseCompletionService {
                 .domainType(BusinessDomainType.CONSULTATION_CREDIT).domainId(orderId)
                 .eventType(BusinessEventType.CONSULTATION_CREDIT_PURCHASED).actorType(BusinessActorType.USER)
                 .actorUserId(order.getMemberId()).actorRole("MEMBER").memberId(order.getMemberId())
-                .previousState(CreditOrderStatus.PENDING_PAYMENT.name()).newState(CreditOrderStatus.PAID.name())
+                .previousState(previousStatus.name()).newState(CreditOrderStatus.PAID.name())
                 .idempotencyKey("credit-purchase:audit:" + orderId)
                 .metadata(Map.of("quantity", Long.toString(order.getCreditQuantity()), "provider", attempt.getProvider().name()))
                 .notifications(List.of(new NotificationIntent(order.getMemberId(), NotificationType.CONSULTATION_CREDIT_PURCHASED,

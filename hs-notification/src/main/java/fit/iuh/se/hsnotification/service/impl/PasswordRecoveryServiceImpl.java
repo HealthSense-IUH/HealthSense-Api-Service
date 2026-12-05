@@ -1,6 +1,7 @@
 package fit.iuh.se.hsnotification.service.impl;
 
 import fit.iuh.se.hsauth.dto.token.PasswordResetTokenClaims;
+import fit.iuh.se.hsauth.service.session.AuthSessionService;
 import fit.iuh.se.hsauth.service.token.PasswordResetTokenService;
 import fit.iuh.se.hsnotification.dto.request.ForgotPasswordOtpRequest;
 import fit.iuh.se.hsnotification.dto.request.ResetPasswordRequest;
@@ -37,6 +38,7 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     EmailService emailService;
     PasswordResetTokenService passwordResetTokenService;
     PasswordEncoder passwordEncoder;
+    AuthSessionService authSessionService;
 
     @NonFinal
     @Value("${app.notification.reset-token.ttl}")
@@ -73,11 +75,16 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     @Transactional
     public void resetPassword(ResetPasswordRequest request) {
         PasswordResetTokenClaims claims = passwordResetTokenService.validatePasswordResetToken(request.getResetToken());
+        // Reset token chỉ dùng được một lần.
+        if (!redisOtpService.markPasswordResetTokenUsed(claims.getTokenId()))
+            throw new AppException(ErrorCode.INVALID_TOKEN);
         UserAccount user = userAccountRepository.findById(claims.getUserId())
                 .filter(account -> account.getStatus() == AccountStatus.ACTIVE)
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_TOKEN));
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userAccountRepository.save(user);
+        // Như đổi mật khẩu: đăng xuất mọi thiết bị, kể cả thiết bị của người đã chiếm tài khoản.
+        authSessionService.revokeAll(user.getId());
     }
 }

@@ -1,6 +1,7 @@
 package fit.iuh.se.hsapplication.payment;
 
 import fit.iuh.se.hsbilling.dto.CreditPaymentLink;
+import fit.iuh.se.hsbilling.dto.CreditPaymentLookup;
 import fit.iuh.se.hsbilling.payment.CreditPaymentGateway;
 import fit.iuh.se.hschat.service.payment.PayOSPaymentGateway;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,11 @@ public class PayOSCreditPaymentGatewayAdapter implements CreditPaymentGateway {
         return new CreditPaymentLink(link.getOrderCode(), link.getPaymentLinkId(), link.getCheckoutUrl(), expiresAt);
     }
 
-    @Override public String getPaymentStatus(Long orderCode) { return payOS.getPaymentStatus(orderCode); }
+    @Override
+    public CreditPaymentLookup lookupPayment(Long orderCode) {
+        var payment = payOS.lookupPayment(orderCode);
+        return new CreditPaymentLookup(payment.status(), payment.paymentLinkId(), payment.amountPaid(), payment.reference());
+    }
+
     @Override public void cancelPaymentLink(Long orderCode, String reason) { payOS.cancelPaymentLink(orderCode, reason); }
 }

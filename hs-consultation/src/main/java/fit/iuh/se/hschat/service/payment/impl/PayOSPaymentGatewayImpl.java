@@ -1,6 +1,7 @@
 package fit.iuh.se.hschat.service.payment.impl;
 
 import fit.iuh.se.hschat.dto.PayOSPaymentLink;
+import fit.iuh.se.hschat.dto.PayOSPaymentLookup;
 import fit.iuh.se.hschat.dto.ProviderRefundResult;
 import fit.iuh.se.hschat.dto.VerifiedPayOSPayment;
 import fit.iuh.se.hschat.service.payment.PayOSPaymentGateway;
@@ -60,6 +61,19 @@ public class PayOSPaymentGatewayImpl implements PayOSPaymentGateway {
     public String getPaymentStatus(Long orderCode) {
         var paymentLink = payOS().paymentRequests().get(orderCode);
         return paymentLink.getStatus() == null ? null : paymentLink.getStatus().name();
+    }
+
+    @Override
+    public PayOSPaymentLookup lookupPayment(Long orderCode) {
+        var paymentLink = payOS().paymentRequests().get(orderCode);
+        var transactions = paymentLink.getTransactions();
+        String reference = transactions != null && transactions.size() == 1
+                ? transactions.get(0).getReference() : null;
+        return new PayOSPaymentLookup(
+                paymentLink.getStatus() == null ? null : paymentLink.getStatus().name(),
+                paymentLink.getId(),
+                paymentLink.getAmountPaid(),
+                reference);
     }
 
     @Override

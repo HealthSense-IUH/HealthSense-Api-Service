@@ -88,17 +88,20 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
             @Override
             public Message<?> preSend(Message<?> message, MessageChannel channel) {
                 StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-                if (accessor == null)
+                if (accessor == null || accessor.getCommand() == null)
                     return message;
 
-                if (accessor.getCommand() == StompCommand.CONNECT) {
-                    accessor.setUser(authenticate(accessor));
-                    return message;
+                switch (accessor.getCommand()) {
+                    // STOMP 1.2 cho phép mở kết nối bằng cả CONNECT lẫn STOMP: cả hai đều phải có access token.
+                    case CONNECT, STOMP -> accessor.setUser(authenticate(accessor));
+                    case SUBSCRIBE -> authorizeSubscribe(accessor);
+                    // Server không có @MessageMapping; mọi tin realtime do server phát sau khi lưu qua REST.
+                    // SEND từ client đi thẳng vào broker nên phải chặn, nếu không client tự phát tin giả lên topic.
+                    case SEND -> throw new AccessDeniedException("Clients may not send messages over WebSocket");
+                    default -> {
+                        // UNSUBSCRIBE, DISCONNECT, ACK, NACK... không mở thêm quyền đọc hay ghi.
+                    }
                 }
-
-                if (accessor.getCommand() == StompCommand.SUBSCRIBE)
-                    authorizeSubscribe(accessor);
-
                 return message;
             }
         });
@@ -132,49 +135,34 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
     }
 
-    private void authorizeSubscribe(StompHeaderAccessor accessor) {
-        String destination = accessor.getDestination();
-
-        authorizeNotificationSubscribe(accessor, destination);
-
-        Long sessionId = extractConsultationSessionId(destination);
-        if (sessionId == null)
-            return;
-
-        UserAuthentication user = extractCurrentUser(accessor);
-        boolean participant = participantRepository.existsBySessionIdAndUserIdAndActiveTrue(
-                sessionId,
-                user.getUserId()
-        );
-
-        if (!participant)
-            throw new AccessDeniedException("You are not allowed to subscribe to this consultation session");
-    }
-
     /**
-     * Kênh ping thông báo realtime: mỗi người chỉ được nghe queue của chính
-     * mình, và chỉ được nghe topic role trùng với vai của mình.
+     * Mặc định từ chối. Chỉ cho subscribe đúng ba dạng đích server thực sự phát:
+     * - topic phiên tư vấn mà người dùng đang tham gia,
+     * - queue thông báo của chính mình,
+     * - topic thông báo theo đúng vai của mình.
+     * So khớp chính xác (không wildcard) vì SimpleBroker coi '*' và '**' trong đích subscribe là pattern.
      */
-    private void authorizeNotificationSubscribe(StompHeaderAccessor accessor, String destination) {
+    private void authorizeSubscribe(StompHeaderAccessor accessor) {
+        UserAuthentication user = extractCurrentUser(accessor);
+        String destination = accessor.getDestination();
         if (destination == null)
-            return;
+            throw new AccessDeniedException("Missing subscription destination");
 
-        String userQueuePrefix = queuePrefix + "/notifications/";
-        if (destination.startsWith(userQueuePrefix)) {
-            UserAuthentication user = extractCurrentUser(accessor);
-            String requestedId = destination.substring(userQueuePrefix.length());
-            if (!String.valueOf(user.getUserId()).equals(requestedId))
-                throw new AccessDeniedException("You may only subscribe to your own notification queue");
+        String sessionTopicPrefix = topicPrefix + "/consultation-sessions/";
+        if (destination.startsWith(sessionTopicPrefix)) {
+            long sessionId = parseId(destination.substring(sessionTopicPrefix.length()));
+            if (!participantRepository.existsBySessionIdAndUserIdAndActiveTrue(sessionId, user.getUserId()))
+                throw new AccessDeniedException("You are not allowed to subscribe to this consultation session");
             return;
         }
 
-        String roleTopicPrefix = topicPrefix + "/notifications/roles/";
-        if (destination.startsWith(roleTopicPrefix)) {
-            UserAuthentication user = extractCurrentUser(accessor);
-            String requestedRole = destination.substring(roleTopicPrefix.length());
-            if (!user.getRole().name().equals(requestedRole))
-                throw new AccessDeniedException("You may only subscribe to your own role's notification topic");
-        }
+        if (destination.equals(queuePrefix + "/notifications/" + user.getUserId()))
+            return;
+
+        if (destination.equals(topicPrefix + "/notifications/roles/" + user.getRole().name()))
+            return;
+
+        throw new AccessDeniedException("Subscription destination is not allowed");
     }
 
     private UserAuthentication extractCurrentUser(StompHeaderAccessor accessor) {
@@ -185,18 +173,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         return user;
     }
 
-    private Long extractConsultationSessionId(String destination) {
-        String prefix = topicPrefix + "/consultation-sessions/";
-        if (destination == null || !destination.startsWith(prefix))
-            return null;
-
-        String sessionId = destination.substring(prefix.length());
-        int nextSlash = sessionId.indexOf('/');
-        if (nextSlash >= 0)
-            sessionId = sessionId.substring(0, nextSlash);
-
+    /** Chỉ nhận chuỗi toàn chữ số: chặn wildcard, đường dẫn con và dấu '+'/'-' mà Long.valueOf chấp nhận. */
+    private long parseId(String value) {
+        if (value.isEmpty() || value.length() > 19 || !value.chars().allMatch(c -> c >= '0' && c <= '9'))
+            throw new AccessDeniedException("Invalid consultation session topic");
         try {
-            return Long.valueOf(sessionId);
+            return Long.parseLong(value);
         } catch (NumberFormatException exception) {
             throw new AccessDeniedException("Invalid consultation session topic", exception);
         }

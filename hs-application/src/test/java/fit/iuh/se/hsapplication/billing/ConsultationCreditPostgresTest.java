@@ -694,6 +694,50 @@ class ConsultationCreditPostgresTest {
     }
 
     @Test
+    void verifiedPayosEvidenceSettlesAnOrderTheRecoveryJobParkedForReview() {
+        long member = member(), pack = purchasePackage(1);
+        long parkedOrder = sequence.incrementAndGet(), parkedAttempt = sequence.incrementAndGet();
+        long closedOrder = sequence.incrementAndGet(), closedAttempt = sequence.incrementAndGet();
+        long legacyOrder = sequence.incrementAndGet(), legacyAttempt = sequence.incrementAndGet();
+        for (var row : List.of(
+                new Object[]{parkedOrder, parkedAttempt, CreditPurchaseCompletionService.PAID_NEEDS_MANUAL_REVIEW},
+                new Object[]{closedOrder, closedAttempt, "Verified PayOS payment arrived after the order was closed"},
+                new Object[]{legacyOrder, legacyAttempt, "PayOS reports PAID but no verified webhook evidence was stored"})) {
+            jdbc.update("""
+                    INSERT INTO credit_purchase_orders(id,member_id,package_id,package_code,package_name,
+                        credit_quantity,amount_vnd,currency,status,idempotency_key,request_fingerprint)
+                    VALUES (?,?,?,'parked-payos','fixture',1,1000,'VND','REQUIRES_REVIEW',?,'fixture')
+                    """, row[0], member, pack, "parked-" + row[0]);
+            jdbc.update("""
+                    INSERT INTO credit_payment_attempts(id,order_id,attempt_number,provider,status,order_code,expires_at,last_error)
+                    VALUES (?,?,1,'PAYOS','REQUIRES_REVIEW',?,CURRENT_TIMESTAMP - INTERVAL '1 minute',?)
+                    """, row[1], row[0], sequence.incrementAndGet(), row[2]);
+        }
+
+        completion.completePurchase(parkedOrder, parkedAttempt,
+                new VerifiedCreditPayment(CreditPaymentProvider.PAYOS, "FT-parked", "link-parked", 1000, "VND"));
+
+        assertEquals("PAID", jdbc.queryForObject("select status from credit_purchase_orders where id=?", String.class, parkedOrder));
+        assertEquals(List.of("PAID", "link-parked", "FT-parked"), jdbc.queryForObject(
+                "select status, payment_link_id, provider_reference, last_error from credit_payment_attempts where id=?",
+                (rs, i) -> {
+                    assertEquals(null, rs.getString("last_error"));
+                    return List.of(rs.getString(1), rs.getString(2), rs.getString(3));
+                }, parkedAttempt));
+        assertEquals(1, credits.getWallet(member).balance());
+
+        // Review vì lý do khác (trả sau khi đơn đã đóng), hoặc đơn job bản cũ đã treo (admin có thể đã bù tay),
+        // vẫn phải để người kiểm tra.
+        error(ErrorCode.INVALID_CREDIT_PAYMENT, () -> completion.completePurchase(closedOrder, closedAttempt,
+                new VerifiedCreditPayment(CreditPaymentProvider.PAYOS, "FT-closed", "link-closed", 1000, "VND")));
+        error(ErrorCode.INVALID_CREDIT_PAYMENT, () -> completion.completePurchase(legacyOrder, legacyAttempt,
+                new VerifiedCreditPayment(CreditPaymentProvider.PAYOS, "FT-legacy", "link-legacy", 1000, "VND")));
+        assertEquals("REQUIRES_REVIEW", jdbc.queryForObject("select status from credit_purchase_orders where id=?", String.class, closedOrder));
+        assertEquals("REQUIRES_REVIEW", jdbc.queryForObject("select status from credit_purchase_orders where id=?", String.class, legacyOrder));
+        assertEquals(1, credits.getWallet(member).balance());
+    }
+
+    @Test
     void failureWritingPaidOrderRollsBackOrderAttemptWalletLedgerAndEvent() {
         long member = member(), pack = purchasePackage(5);
         jdbc.execute("""
